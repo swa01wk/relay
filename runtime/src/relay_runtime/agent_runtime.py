@@ -16,7 +16,7 @@ from relay_runtime.model_router import ModelRouter
 from relay_runtime.model_usage import MODEL_USAGE_METRIC, load_prices, usage_details
 from relay_runtime.ports.agent import AgentAdapter
 from relay_runtime.registry_tool_executor import RegistryToolExecutor
-from relay_runtime.observability import STAGE_MODEL, emit_trace_span
+from relay_runtime.observability import STAGE_MODEL, emit_stage_metric, emit_trace_span
 from relay_runtime.turn_cancellation import TurnCancellation
 
 PublishFn = Callable[[RelayEvent], Awaitable[None]]
@@ -72,6 +72,7 @@ class AgentRuntime:
         on_metric: MetricFn | None = None,
         action_router: ActionRouter | None = None,
         emit_agent_event: AgentEventFn | None = None,
+        has_pending_approval: Callable[[], bool] | None = None,
     ) -> str:
         context.append_user(user_text)
         if include_user_transcript:
@@ -153,6 +154,17 @@ class AgentRuntime:
                 )
             )
 
+        async def record_stage_metric(name: str, value_ms: float, details: dict[str, Any] | None = None) -> None:
+            """Publish one timing (``model.round_ms``, ``tools.round_ms``, ...) for this turn."""
+            await emit_stage_metric(
+                publish=publish,
+                base_metadata=base_metadata,
+                name=name,
+                value_ms=value_ms,
+                turn_id=turn_id,
+                details=details,
+            )
+
         async def request_hitl_approval(
             tool_name: str,
             arguments: dict[str, Any],
@@ -214,9 +226,11 @@ class AgentRuntime:
             "open_forms": list(context.open_forms.values()),
             "request_action_result": request_action_result,
             "record_model_usage": record_model_usage,
+            "record_stage_metric": record_stage_metric,
             "emit_event": emit_event,
             "request_action": request_action,
             "request_hitl_approval": request_hitl_approval,
+            "has_pending_approval": has_pending_approval,
             "apply_state_delta": apply_state_delta,
         }
         if self.tool_executor is not None:
@@ -336,6 +350,7 @@ class AgentRuntime:
         include_user_transcript: bool = True,
         action_router: ActionRouter | None = None,
         emit_agent_event: AgentEventFn | None = None,
+        has_pending_approval: Callable[[], bool] | None = None,
     ) -> str:
         return await self.run_streaming_turn(
             session_id=session_id,
@@ -347,4 +362,5 @@ class AgentRuntime:
             include_user_transcript=include_user_transcript,
             action_router=action_router,
             emit_agent_event=emit_agent_event,
+            has_pending_approval=has_pending_approval,
         )

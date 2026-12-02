@@ -37,6 +37,8 @@ With `RELAY_EXAMPLE_MORTGAGE=1` the mortgage example is the default agent for de
 
 Only when an agent needs behaviour a prompt cannot express (deterministic routes, multi-step approval → commit → verify flows), write a Python `AgentAdapter` (usually wrapping `relay_runtime.ToolUsingAgent`) and register it in `services/gateway/src/relay_gateway/core/container.py` with `add_tool_agent(agent_id, build_agent=..., register_tools=..., tools_url_env=..., local_executor=...)`. The mortgage example (`examples/mortgage-servicing/agent/`) is the reference.
 
+`ToolUsingAgent` keeps replies honest, for every agent built on it: a turn that ran tools but wrote no text gets one more model call (tools off) for a reply; a reply that tells the user to approve a change, when nothing was proposed in that turn and no approval is pending (`HITLManager.has_pending`, passed to the agent as `has_pending_approval` by `run_streaming_turn` / `run_text_turn`), gets one corrective round where the model proposes the change or withdraws the claim; and on the turn that reports a rejection (`[Action rejected]…`) the change tools are not offered, so a rejected change cannot be proposed again. Each guard fires at most once per turn and does not count against `max_rounds`. A custom agent that calls `run_streaming_turn` itself should pass `has_pending_approval`.
+
 ## Configuration
 
 Set in `infra/docker/.env` (or the gateway container's environment). The gateway reads `.env` only when its container is created: after edits run `docker compose -f infra/docker/docker-compose.yml up -d --force-recreate gateway`.
@@ -130,7 +132,10 @@ Everything below is derived from the event stream; nothing needs instrumenting i
 | `relay_turns_total`, `relay_turn_duration_seconds` | `agent`, `outcome` (`completed`/`failed`) | Turns and how long they took |
 | `relay_session_errors_total` | `code` | `SESSION_ERROR`s (`turn_failed` = model/tool failure) |
 | `relay_model_calls_total`, `relay_model_tokens_total`, `relay_model_cost_usd_total` | `model`, `kind` (`input`/`cached_input`/`output`) | Model usage; cost needs `RELAY_MODEL_PRICES` |
-| `relay_model_ttft_seconds` | — | Time to first model token |
+| `relay_model_ttft_seconds` | — | Time from turn start to the first spoken token (includes earlier tool rounds) |
+| `relay_model_round_seconds`, `relay_turn_model_rounds` | — | One model call (a turn makes several: tool rounds, reply guards) and the number of calls per turn |
+| `relay_tools_round_seconds` | — | Wall time of one round of tool calls (parallel calls overlap, so this is less than the sum of `relay_tool_duration_seconds`) |
+| `relay_turn_queue_wait_seconds` | — | A text message waiting behind earlier work on its session actor |
 | `relay_tool_calls_total`, `relay_tool_duration_seconds` | `tool`, `outcome` | Tool calls — a slow or failing tools service shows here, separate from Relay |
 | `relay_ui_actions_total` | `action`, `outcome` (`requested`/`applied`/`failed`) | `PRESENT_UI` and app screen actions |
 | `relay_approvals_total` | `outcome` (`requested`/`granted`/`form_submitted`/`rejected`) | Approval decisions |

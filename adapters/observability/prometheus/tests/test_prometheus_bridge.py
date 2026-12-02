@@ -96,6 +96,12 @@ async def test_metrics_from_a_real_session():
     assert value("relay_model_cost_usd_total", {"model": "test-model"}) == pytest.approx(
         2 * (60 * 1.0 + 40 * 0.5 + 20 * 2.0) / 1_000_000
     )
+    # Turn latency breakdown: 2 model calls and 1 tool round in turn 1; the failed turn finishes no model call.
+    assert value("relay_model_round_seconds_count") == 2
+    assert value("relay_turn_model_rounds_count") == 1
+    assert value("relay_turn_model_rounds_sum") == 2
+    assert value("relay_tools_round_seconds_count") == 1
+    assert value("relay_turn_queue_wait_seconds_count") == 2
     assert value("relay_sessions_total", {"agent": "sales-crm", "event": "ended"}) == 1
     assert value("relay_sessions_active") == 0
 

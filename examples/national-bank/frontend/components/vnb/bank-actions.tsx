@@ -6,6 +6,22 @@ import { useRelayAction } from "@/components/relay/relay-provider"
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/
 const PRODUCTS = ["home_loan", "home_improvement", "car_loan", "personal_loan", "education_loan", "gold_loan", "loan_against_fd"]
+// Statement page params → bank API filters (as on the statement page).
+const API_FIELDS: Record<string, string> = {
+  account: "account_id", from: "from_date", to: "to_date", last_n: "last_n", direction: "direction", query: "query", min: "min_amount", max: "max_amount",
+}
+
+/** Count and totals of what the statement page now shows, so the assistant can give the headline number. */
+async function statementSummary(q: URLSearchParams): Promise<Record<string, unknown> | null> {
+  const api = new URLSearchParams()
+  for (const [key, value] of q) if (API_FIELDS[key]) api.set(API_FIELDS[key], value)
+  try {
+    const res = await fetch(`/statement/summary?${api}`, { cache: "no-store" })
+    return res.ok ? ((await res.json()) as Record<string, unknown>) : null
+  } catch {
+    return null // the page is open anyway; the assistant can still read the statement itself
+  }
+}
 
 /**
  * Screen actions available on every page: the assistant works the portal's own screens (statement,
@@ -16,7 +32,7 @@ export function BankActions() {
 
   useRelayAction(
     "SHOW_STATEMENT",
-    (params) => {
+    async (params) => {
       const q = new URLSearchParams()
       if (params.account) {
         if (!/^(SB|CA)-\d+$/.test(String(params.account).toUpperCase())) throw new Error("account must look like SB-01 or CA-01")
@@ -36,12 +52,12 @@ export function BankActions() {
         if (params[key] !== undefined && params[key] !== null && params[key] !== "") q.set(key, String(params[key]))
       }
       router.push(`/statement${q.size ? `?${q}` : ""}`)
-      return { opened: "/statement", applied: Object.fromEntries(q) }
+      return { opened: "/statement", applied: Object.fromEntries(q), summary: await statementSummary(q) }
     },
     {
       description:
         "Show the savings account statement page with these filters (prefer this over drawing a list of transactions). Either last_n or a from/to date range; " +
-        "query matches words in the bank's narration (e.g. 'ATM', 'UPI', 'NEFT', 'CHGS', a name in capitals).",
+        "query matches words in the bank's narration (e.g. 'ATM', 'UPI', 'NEFT', 'CHGS', a name in capitals). Returns the count and totals of the lines shown.",
       parameters: {
         type: "object",
         properties: {

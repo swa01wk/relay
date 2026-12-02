@@ -187,7 +187,10 @@ def close_account(account_id: str) -> dict[str, Any]:
 
 
 def list_mutual_funds() -> dict[str, Any]:
-    return {"schemes": [{"scheme": k, **v} for k, v in MF_SCHEMES.items()], "disclaimer": MF_DISCLAIMER,
+    locked = [v["name"] + f" ({v['lock_in']})" for v in MF_SCHEMES.values() if v.get("lock_in")]
+    headline = ("Only " + ", ".join(locked) + " qualifies for the 80C tax deduction (up to ₹1.5 lakh a year), with that lock-in; the other funds have no lock-in and no 80C benefit."
+                if locked else "")
+    return {"headline": headline, "schemes": [{"scheme": k, **v} for k, v in MF_SCHEMES.items()], "disclaimer": MF_DISCLAIMER,
             "note": "Direct plans through VNB net banking; units are allotted at the day's NAV (illustrative NAVs here)."}
 
 

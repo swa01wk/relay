@@ -10,6 +10,8 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
+import time
 from collections.abc import AsyncIterator, Callable, Sequence
 from typing import Any
 
@@ -47,6 +49,32 @@ ScreenFormatter = Callable[[dict[str, Any]], str | None]
 MAX_MODEL_TOOL_ROUNDS = 4
 MAX_TOOL_RESULT_CHARS = 6000
 _MAX_SCREEN_STATE_CHARS = 4000
+
+# Wording that tells the user to approve something (the approval instructions below teach the model to
+# say "approve it in the assistant panel"; Hindi/Hinglish forms are included).
+_APPROVAL_CLAIM = re.compile(
+    r"\bapprove\s+(?:it|this|that|these|them|the)\b"
+    r"|\bassistant panel\b"
+    r"|\bapproval\s+(?:request|panel|dialog)\b"
+    r"|\bapprove\s+(?:kar|karein|karo)\b"
+    r"|approve\s*करें|अप्रूव",
+    re.IGNORECASE,
+)
+_REPLY_NUDGE = (
+    "You have not written a reply to the user yet. Reply now in one or two short, plain sentences: say what you "
+    "did, what is on their screen, or what is waiting for their approval. Do not call tools."
+)
+_DECLINED_CORRECTION = (
+    "The user declined the change, so nothing is pending and nothing will be saved. Your last message asked them "
+    "to approve something, which is wrong. Say in one short sentence that nothing was changed. Do not call tools "
+    "and do not ask them to approve anything."
+)
+_APPROVAL_CORRECTION = (
+    "Your last message asked the user to approve something, but no approval request exists: nothing is waiting "
+    "for them. If they asked for that change, call the matching tool now to propose it, then say in one short "
+    "sentence what they are approving. Otherwise say plainly that nothing has been proposed yet. Do not repeat "
+    "the earlier message."
+)
 
 
 def canvas_instructions() -> str:
@@ -254,6 +282,8 @@ class ToolUsingAgent(AgentAdapter):
         request_approval = context.get("request_hitl_approval")
         request_action_result = context.get("request_action_result")
         record_usage = context.get("record_model_usage")
+        record_timing = context.get("record_stage_metric")
+        model_rounds = 0
         client_actions = (context.get("client_actions") or []) if request_action_result else []
         client_tools = {
             f"{CLIENT_TOOL_PREFIX}{action['name']}": action["name"] for action in client_actions
@@ -266,7 +296,11 @@ class ToolUsingAgent(AgentAdapter):
                 messages.append({"role": "system", "content": screen})
         messages.extend({"role": "system", "content": text} for text in extra_system if text)
         tools: list[dict[str, Any]] | None = None
-        proposals_enabled = bool(self.proposal_tools) and request_approval is not None
+        # The turn that reports a rejection only acknowledges it: the model must not propose the change again
+        # (the rejected change would be handed back to the user as a fresh approval request).
+        declined_turn = str(context.get("user_text") or "").startswith(ACTION_REJECTED_PREFIX)
+        approvals_exist = bool(self.proposal_tools) and request_approval is not None
+        proposals_enabled = approvals_exist and not declined_turn
         if request_action is not None:
             # present_ui and app screen actions need only the client; data tools need run_tool.
             tools = [present_ui_tool(), *(self.model_tools if run_tool is not None else [])]
@@ -294,7 +328,54 @@ class ToolUsingAgent(AgentAdapter):
 
         provider = self._model_router.get_provider()
         live_client_actions = context.get("live_client_actions") if request_action_result else None
-        for _round in range(self._max_rounds):
+        has_pending_approval = context.get("has_pending_approval")
+        approved_turn = str(context.get("user_text") or "").startswith(ACTION_APPROVED_PREFIX)
+        # Reply guards, each used at most once per turn and never counted against ``max_rounds``:
+        #   "reply" — the turn ran tools but wrote no text at all (the user would see nothing);
+        #   "claim" — the reply tells the user to approve a change that was never proposed.
+        turn_text: list[str] = []
+        acted = False
+        proposed = False
+        guards_used: set[str] = set()
+        guard_round = False
+        separate_next_text = False
+        normal_rounds = 0
+
+        def apply_guard(last_text: str) -> bool:
+            """Queue a corrective round (extra messages for the model); False when no guard applies."""
+            nonlocal tools, guard_round, separate_next_text
+            if acted and "reply" not in guards_used and not "".join(turn_text).strip():
+                guards_used.add("reply")
+                messages.append({"role": "system", "content": _REPLY_NUDGE})
+                tools = None  # a reply is wanted, not more tool calls
+            elif (
+                approvals_exist
+                and "claim" not in guards_used
+                and not approved_turn  # after an approval, talking about it is fine
+                and not proposed
+                and _APPROVAL_CLAIM.search(last_text)
+                and not (has_pending_approval is not None and has_pending_approval())
+            ):
+                guards_used.add("claim")
+                messages.append({"role": "assistant", "content": last_text})
+                messages.append({"role": "system", "content": _DECLINED_CORRECTION if declined_turn else _APPROVAL_CORRECTION})
+                if declined_turn:
+                    tools = None
+                separate_next_text = True  # the user already saw the earlier text: start a new paragraph
+            else:
+                return False
+            guard_round = True
+            return True
+
+        for _round in range(self._max_rounds + 2):
+            if guard_round:
+                guard_round = False
+            else:
+                normal_rounds += 1
+                if normal_rounds > self._max_rounds and not apply_guard(""):
+                    break
+                if guard_round:
+                    guard_round = False
             if _round and tools is not None and live_client_actions is not None:
                 # A screen action may have changed the screen (another page, a form opened): offer
                 # the actions the app advertises now.
@@ -328,11 +409,40 @@ class ToolUsingAgent(AgentAdapter):
             if self._token_filter is not None:
                 stream = self._token_filter(stream)
             spoken: list[str] = []
+            round_started = time.perf_counter()
+            round_first_token_ms: float | None = None
             async for token in stream:
+                if round_first_token_ms is None:
+                    round_first_token_ms = (time.perf_counter() - round_started) * 1000.0
+                if separate_next_text:
+                    if not token.strip():
+                        continue  # no leading blank space: the paragraph break below is enough
+                    separate_next_text = False
+                    yield "\n\n"
+                    token = token.lstrip()
                 spoken.append(token)
                 yield token
+            turn_text.extend(spoken)
+            model_rounds += 1
+            if record_timing is not None:
+                # One model call: total streaming time, time to its first token, what it asked for.
+                await record_timing(
+                    "model.round_ms",
+                    (time.perf_counter() - round_started) * 1000.0,
+                    {
+                        "round": model_rounds,
+                        "first_token_ms": round_first_token_ms,
+                        "tool_calls": len(calls),
+                        "tools_enabled": tools is not None,
+                    },
+                )
             if not calls:
+                if record_timing is not None:
+                    await record_timing("turn.model_rounds", float(model_rounds))
+                if apply_guard("".join(spoken)):
+                    continue
                 return
+            acted = True
             messages.append(
                 {
                     "role": "assistant",
@@ -348,6 +458,7 @@ class ToolUsingAgent(AgentAdapter):
                 }
             )
             # Read-only tools are independent, so a multi-call round runs concurrently.
+            tools_started = time.perf_counter()
             results = await asyncio.gather(
                 *(
                     run_model_tool_call(
@@ -366,6 +477,13 @@ class ToolUsingAgent(AgentAdapter):
                     for call in calls
                 )
             )
+            if record_timing is not None:
+                await record_timing(
+                    "tools.round_ms",
+                    (time.perf_counter() - tools_started) * 1000.0,
+                    {"round": model_rounds, "calls": len(calls)},
+                )
+            proposed = proposed or any(r.get("status") == "awaiting_user_approval" for r in results)
             for call, result in zip(calls, results):
                 messages.append(
                     {
@@ -379,7 +497,11 @@ class ToolUsingAgent(AgentAdapter):
                 and "".join(spoken).strip()
                 and all(_display_call_succeeded(call, result, client_tools) for call, result in zip(calls, results))
             ):
+                if record_timing is not None:
+                    await record_timing("turn.model_rounds", float(model_rounds))
                 return
+        if record_timing is not None:  # ran out of rounds
+            await record_timing("turn.model_rounds", float(model_rounds))
 
 
 async def run_model_tool_call(

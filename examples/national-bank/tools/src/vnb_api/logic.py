@@ -665,8 +665,12 @@ def summarize_spending(from_date: str | None = None, to_date: str | None = None,
         g["total"] += t["amount"]
         g["count"] += 1
     rows = sorted(groups.values(), key=lambda g: g["group"] if group_by == "month" else -g["total"])
-    return {"from_date": start.isoformat(), "to_date": end.isoformat(), "direction": direction, "group_by": group_by,
-            "groups": rows, "total": sum(g["total"] for g in rows)}
+    total = sum(g["total"] for g in rows)
+    top = max(rows, key=lambda g: g["total"]) if rows else None
+    headline = (f"{start.isoformat()} to {end.isoformat()}: {rupees(total)} in total; the largest {group_by} is {top['group']} at {rupees(top['total'])} "
+                f"({top['count']} payments)." if top else f"No {direction} transactions between {start.isoformat()} and {end.isoformat()}.")
+    return {"headline": headline, "from_date": start.isoformat(), "to_date": end.isoformat(), "direction": direction, "group_by": group_by,
+            "groups": rows, "total": total}
 
 
 # ---------------------------------------------------------------- beneficiaries and transfers
@@ -839,7 +843,9 @@ DEFAULT_TENURE = {"home_loan": 240, "home_improvement": 120, "car_loan": 60, "pe
 
 
 def _evaluate(user: str, pid: str, *, amount: int | None, tenure: int | None, property_value: int | None, vehicle_price: int | None,
-              gold_grams: float | None, for_girl_student: bool) -> dict[str, Any]:
+              gold_grams: float | None, for_girl_student: bool, cap_tenure: bool = False) -> dict[str, Any]:
+    """One product for this customer. ``cap_tenure`` (advice only): a requested tenure longer than the product allows is
+    shortened to the longest one, with a note, instead of making the product ineligible. Writes never cap silently."""
     cust = _customer(user)
     product = LOAN_PRODUCTS[pid]
     age = _age(cust["dob"])
@@ -865,8 +871,13 @@ def _evaluate(user: str, pid: str, *, amount: int | None, tenure: int | None, pr
     t = min(int(tenure or DEFAULT_TENURE[pid]), max_tenure) if max_tenure else 0
     if not tenure and rate and t and amount and existing + emi(int(amount), rate, t) > income * MAX_EMI_SHARE:
         t = max_tenure  # the usual tenure is unaffordable: spread it as long as the product allows
+    tenure_note = None
     if tenure and int(tenure) > max_tenure:
-        reasons.append(f"Longest tenure for you is {max_tenure} months" + (" (until your FD matures)" if pid == "loan_against_fd" else f" (must end by age {age_end})"))
+        longest = f"Longest tenure for you is {max_tenure} months" + (" (until your FD matures)" if pid == "loan_against_fd" else f" (must end by age {age_end})")
+        if cap_tenure and max_tenure > 0:
+            tenure_note = f"{longest}, so this option uses {max_tenure} months instead of the {int(tenure)} asked"
+        else:
+            reasons.append(longest)
     if rate is not None and t > 0 and product.get("foir"):
         room = income * product["foir"] - existing
         caps.append((f"repayment capacity ({int(product['foir'] * 100)}% of salary minus current EMIs {rupees(existing)})", _pv(room, rate, t)))
@@ -914,7 +925,9 @@ def _evaluate(user: str, pid: str, *, amount: int | None, tenure: int | None, pr
         "emi": instalment, "total_interest": interest, "processing_fee_incl_gst": fee, "total_cost": interest + fee, "yearly_cost_percent": yearly_cost,
         "emi_to_income_after": round(after_emis / income * 100, 1),
         "collateral": product["collateral"], "turnaround": product["turnaround"], "prepayment": product["prepayment"],
-        "notes": product["notes"] + ([f"Pledges {', '.join(d['id'] for d in deps)} — it keeps earning {max(d['rate'] for d in deps)}%"] if deps else []),
+        "notes": ([tenure_note] if tenure_note else []) + product["notes"]
+                 + ([f"Pledges {', '.join(d['id'] for d in deps)} — it keeps earning {max(d['rate'] for d in deps)}%"] if deps else []),
+        "tenure_shortened": bool(tenure_note),
     }
 
 
@@ -948,7 +961,7 @@ def recommend_loans(purpose: str, amount: int | None = None, tenure_months: int 
         amount = value
     cust = _customer(user)
     options = [_evaluate(user, pid, amount=amount, tenure=tenure_months, property_value=property_value, vehicle_price=vehicle_price,
-                         gold_grams=gold_grams, for_girl_student=_bool(for_girl_student))
+                         gold_grams=gold_grams, for_girl_student=_bool(for_girl_student), cap_tenure=True)
                for pid, p in LOAN_PRODUCTS.items() if purpose in p["purposes"]]
     ranked = sorted([o for o in options if o["eligible"]], key=lambda o: o["yearly_cost_percent"]) + [o for o in options if not o["eligible"]]
     best = ranked[0] if ranked and ranked[0]["eligible"] else None
@@ -966,7 +979,8 @@ def recommend_loans(purpose: str, amount: int | None = None, tenure_months: int 
         "options": ranked, "best": best and {"product": best["product"], "name": best["name"], "why": why},
         "ask_for": sorted({n for o in options for n in o["needs_info"]}),
         "note": "Ranked by yearly cost (interest rate + processing fee spread over the tenure) among options whose EMI keeps all EMIs within 60% of salary. "
-                "total_cost = interest + fee over that option's own tenure (a shorter tenure always costs less in total).",
+                "total_cost = interest + fee over that option's own tenure (a shorter tenure always costs less in total). "
+                "A tenure longer than a product allows is shortened to its longest (see tenure_shortened and notes).",
     }
 
 
@@ -1283,15 +1297,24 @@ def open_recurring_deposit(monthly_amount: int, tenure_months: int) -> dict[str,
                                                       f"about {rupees(quote['maturity_amount'])} at maturity. Instalments are debited on the {_today().day}th."}
 
 
-def get_fd_closure_quote(deposit_id: str) -> dict[str, Any]:
+def get_fd_closure_quote(deposit_id: str | None = None) -> dict[str, Any]:
+    """One deposit's premature-closure quote; without ``deposit_id``, a quote for every active fixed deposit
+    (so the assistant never has to guess which one the customer means)."""
     user = current_user()
+    if not deposit_id or not str(deposit_id).strip():
+        fds = [d for d in db.rows("deposits", user) if d["status"] == "active" and d["kind"] != "rd"]
+        if not fds:
+            return _error("not_found: no active fixed deposit")
+        return {"quotes": [get_fd_closure_quote(d["id"]) for d in fds],
+                "note": "One quote per active fixed deposit; ask which one if more than one can be closed."}
     dep = db.get("deposits", user, deposit_id.strip().upper())
     if dep is None or dep["status"] != "active" or dep["kind"] == "rd":
         return _error(f"not_found: no active fixed deposit {deposit_id}")
+    about = {"deposit": dep["id"], "scheme": dep["scheme"], "principal": dep["principal"], "masked": _mask(dep["number"])}
     if dep["kind"] == "tax_saver" and _today() < date.fromisoformat(dep["maturity"]):
-        return {"deposit": dep["id"], "can_close": False, "error": f"Tax saver FDs are locked in until {dep['maturity']}"}
+        return {**about, "can_close": False, "error": f"Tax saver FDs are locked in until {dep['maturity']}"}
     if dep.get("lien"):
-        return {"deposit": dep["id"], "can_close": False, "error": f"{dep['id']} secures a loan ({rupees(dep['lien'])} lien) — repay the loan first"}
+        return {**about, "can_close": False, "error": f"{dep['id']} secures a loan ({rupees(dep['lien'])} lien) — repay the loan first"}
     opened = date.fromisoformat(dep["opened"])
     held = (_today() - opened).days
     senior = _age(_customer(user)["dob"]) >= 60
@@ -1300,7 +1323,10 @@ def get_fd_closure_quote(deposit_id: str) -> dict[str, Any]:
     rate = 0.0 if held < 7 else max(0.0, round(applicable - penalty, 2))
     payout = _fd_amount(dep["principal"], rate, held)
     full = _deposit_view(dep)["maturity_amount"]
-    return {"deposit": dep["id"], "can_close": True, "held_days": held, "booked_rate": dep["rate"], "rate_for_period_held": applicable,
+    headline = (f"Closing it now pays {rupees(payout)}: {rate}% for the {held} days held (the {applicable}% rate for that period less a {penalty}% penalty, "
+                f"instead of the booked {dep['rate']}%), so you give up {rupees(full - payout)} against holding to maturity. "
+                "If the money is only needed for a while, a loan against this FD keeps it earning.")
+    return {"headline": headline, **about, "can_close": True, "held_days": held, "booked_rate": dep["rate"], "rate_for_period_held": applicable,
             "penalty": penalty, "rate_paid": rate, "payout": payout, "interest": payout - dep["principal"],
             "if_held_to_maturity": full, "you_give_up": full - payout,
             "alternative": "Need money for a short while? A loan against this FD (FD rate + 1%) keeps it earning — see recommend_loans."}
@@ -1455,6 +1481,12 @@ def open_ssy_account(girl_name: str, girl_dob: str, initial_deposit: int) -> dic
     born = _parse_date(girl_dob, "girl_dob")
     if isinstance(born, dict):
         return born
+    # A family member's date of birth comes from the profile: a guessed one would open the account on wrong data.
+    member = next((m for m in _customer(user).get("family", []) if m["relation"] == "daughter"
+                   and m["name"].lower().split()[0] == girl_name.strip().lower().split()[0]), None) if girl_name.strip() else None
+    if member and member["dob"] != born.isoformat():
+        return _error(f"{member['name']}'s date of birth in the profile is {member['dob']}; use that, not {born.isoformat()}",
+                      girl_dob=f"profile says {member['dob']}")
     age = _age(born.isoformat())
     if age >= 10:
         return _error("SSY can be opened only for a girl under 10", girl_dob="10 or older")
@@ -1575,7 +1607,12 @@ def get_debit_card() -> dict[str, Any]:
     user = current_user()
     card = db.get("cards", user, "CARD-01")
     replacement = next((c for c in db.rows("cards", user) if c["id"] != "CARD-01" and c["status"] != "blocked"), None)
-    return {"card": card, "replacement": replacement, "limits_max": CARD_LIMITS_MAX}
+    headline = (f"Blocking is permanent. A replacement costs {rupees(_with_gst(CARD_REISSUE_FEE))} including GST and arrives in about 7 days. "
+                "Any debit you do not recognise needs a complaint within 3 days of the debit for zero liability.")
+    return {"headline": headline, "card": card, "replacement": replacement, "limits_max": CARD_LIMITS_MAX,
+            "if_blocked": {"permanent": True, "replacement_fee_incl_gst": _with_gst(CARD_REISSUE_FEE), "replacement_fee_if_damaged": 0,
+                           "replacement_arrives_in_days": 7,
+                           "unrecognised_debits": "Raise a complaint for each one within 3 days of the debit for zero liability"}}
 
 
 def block_debit_card(reason: str, reissue: bool = True) -> dict[str, Any]:
@@ -1684,7 +1721,10 @@ def get_interest_certificate(financial_year: str | None = None) -> dict[str, Any
     threshold = TDS_THRESHOLD["senior" if senior else "general"]
     projected = deposit_interest * (365 / max(1, (upto - start).days + 1)) if upto < end else deposit_interest
     tds = int(deposit_interest * TDS_RATE / 100) if projected > threshold else 0
-    return {"financial_year": label, "period": f"{start.isoformat()} to {upto.isoformat()}" + (" (so far)" if upto < end else ""),
+    headline = (f"Your deposits have earned {rupees(deposit_interest)} in FY {label}" + (" so far" if upto < end else "") + f" (savings interest {rupees(sb_interest)} on top). "
+                f"TDS deducted so far: {rupees(tds)}; it applies at {TDS_RATE}% only when deposit interest for the year is above {rupees(threshold)} "
+                f"(projected this year: {rupees(int(projected))}).")
+    return {"headline": headline, "financial_year": label, "period": f"{start.isoformat()} to {upto.isoformat()}" + (" (so far)" if upto < end else ""),
             "savings_interest": sb_interest, "deposit_interest": rows, "deposit_interest_total": deposit_interest,
             "tds_deducted_or_due": tds, "tds_threshold": threshold, "projected_deposit_interest_full_year": int(projected),
             "deduction_80tta": min(sb_interest, 10000) if not senior else 0,

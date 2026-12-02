@@ -117,6 +117,26 @@ def test_loan_advice_prefers_the_cheapest_affordable_option(vnb):
     assert loan["max_tenure_months"] == (70 - 47) * 12  # must end by 70
 
 
+def test_loan_advice_shortens_a_too_long_tenure_but_applying_does_not(vnb):
+    # Asking for 36 months must not rule out the loan against FD (it can run only until the FD matures).
+    medical = call(vnb, "recommend_loans", purpose="medical", amount=200000, tenure_months=36).json()
+    assert medical["best"]["product"] == "loan_against_fd"
+    lafd = next(o for o in medical["options"] if o["product"] == "loan_against_fd")
+    assert lafd["eligible"] and lafd["tenure_shortened"] and lafd["tenure_months"] == lafd["max_tenure_months"] < 36
+    assert "instead of the 36 asked" in lafd["notes"][0]
+    personal = next(o for o in medical["options"] if o["product"] == "personal_loan")
+    assert personal["tenure_months"] == 36 and not personal["tenure_shortened"]
+    # A write never changes the tenure behind the customer's back.
+    res = call(vnb, "apply_for_loan", product="loan_against_fd", amount=200000, tenure_months=36, deposit_id="FD-01").json()
+    assert "Longest tenure" in res["error"]
+
+
+def test_debit_card_says_what_blocking_means(vnb):
+    terms = call(vnb, "get_debit_card").json()["if_blocked"]
+    assert terms["permanent"] and terms["replacement_fee_incl_gst"] == 354 and terms["replacement_fee_if_damaged"] == 0
+    assert "3 days" in terms["unrecognised_debits"]
+
+
 def test_loan_against_fd_is_instant_and_locks_the_deposit(vnb):
     before = _balance(vnb)
     res = call(vnb, "apply_for_loan", product="loan_against_fd", amount=150000, tenure_months=6, deposit_id="FD-01").json()
@@ -130,6 +150,9 @@ def test_deposits_and_premature_closure(vnb):
     assert "locked in" in call(vnb, "get_fd_closure_quote", deposit_id="FD-02").json()["error"]  # tax saver
     quote = call(vnb, "get_fd_closure_quote", deposit_id="FD-01").json()
     assert quote["penalty"] == 0.5 and quote["payout"] < quote["if_held_to_maturity"]
+    assert quote["scheme"] == "Regular fixed deposit" and quote["principal"] == 300000
+    every = call(vnb, "get_fd_closure_quote").json()["quotes"]  # no id: every active FD, nothing to guess
+    assert {q["deposit"]: q["can_close"] for q in every} == {"FD-01": True, "FD-02": False}
     before = _balance(vnb)
     call(vnb, "close_fixed_deposit", deposit_id="FD-01")
     assert _balance(vnb) == before + quote["payout"]
@@ -277,3 +300,36 @@ def test_tax_investments_lockers_nominees_and_cheques(vnb):
     assert "below" in call(vnb, "register_positive_pay", cheque_number=512316, cheque_date="2026-11-25", amount=10000, payee_name="X").json()["fields"]["amount"]
     call(vnb, "stop_cheque", cheque_from=512320, reason="lost")
     assert "stopped" in call(vnb, "register_positive_pay", cheque_number=512320, cheque_date="2026-11-25", amount=75000, payee_name="X").json()["error"]
+
+
+def test_ssy_uses_the_profile_date_of_birth_for_a_daughter(vnb):
+    """A guessed date of birth (worked out from an age) must not open an account on wrong data."""
+    wrong = call(vnb, "open_ssy_account", girl_name="Ananya", girl_dob="2017-12-02", initial_deposit=10000).json()
+    assert "2017-06-20" in wrong["error"] and wrong["fields"]["girl_dob"] == "profile says 2017-06-20"
+    assert "SSY" not in json.dumps(call(vnb, "get_account_summary").json())  # nothing was opened
+    opened = call(vnb, "open_ssy_account", girl_name="Ananya", girl_dob="2017-06-20", initial_deposit=10000).json()
+    assert opened["account"]["girl_dob"] == "2017-06-20"
+
+
+def test_confirmation_messages_never_carry_internal_ids(vnb):
+    """The assistant repeats a tool's message to the customer, so it names accounts by their last four digits."""
+    autopay = call(vnb, "set_bill_autopay", biller_id="Wi-Fi", enabled=True, max_amount=1000).json()
+    assert "SB-" not in autopay["message"] and "ending" in autopay["message"]
+    call(vnb, "open_account", product="minor", initial_deposit=2000, nominee_name="Sunita Verma", nominee_relation="mother")  # SB-02
+    moved = call(vnb, "transfer_between_own_accounts", from_account="SB-01", to_account="SB-02", amount=500).json()
+    assert "SB-" not in moved["message"] and moved["message"].count("ending") == 2
+
+
+def test_key_tools_lead_with_a_headline_of_the_facts_customers_need(vnb):
+    """The facts the assistant used to drop (penalty %, card terms, bill amounts, 80C, TDS) come back as one ready sentence."""
+    quote = call(vnb, "get_fd_closure_quote", deposit_id="FD-01").json()
+    assert next(iter(quote)) == "headline" and "0.5% penalty" in quote["headline"] and "₹3,16,8" in quote["headline"]
+    card = call(vnb, "get_debit_card").json()["headline"]
+    assert "permanent" in card and "₹354" in card and "3 days" in card
+    bills = call(vnb, "list_billers").json()["headline"]
+    assert bills.index("Broadband") < bills.index("Electricity") < bills.index("Piped gas") and "₹826" in bills and "₹2,890" in bills
+    assert "80C" in call(vnb, "list_mutual_funds").json()["headline"]
+    spend = call(vnb, "summarize_spending").json()
+    assert spend["groups"][0]["group"] in spend["headline"] and spend["headline"].count("₹") >= 2
+    interest = call(vnb, "get_interest_certificate").json()["headline"]
+    assert "TDS deducted so far: ₹0" in interest and "₹40,000" in interest

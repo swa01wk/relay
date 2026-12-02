@@ -88,6 +88,10 @@ class HITLManager:
     def get(self, approval_id: str) -> ApprovalRecord | None:
         return self._records.get(approval_id)
 
+    def has_pending(self) -> bool:
+        """True while any approval request still waits for the user's decision."""
+        return any(r.status == ApprovalStatus.PENDING for r in self._records.values())
+
     def grant(self, approval_id: str, *, auth_proof: str) -> ApprovalRecord | None:
         record = self._records.get(approval_id)
         if record is None or record.status != ApprovalStatus.PENDING:
