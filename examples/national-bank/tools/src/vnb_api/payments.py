@@ -86,9 +86,15 @@ def list_billers() -> dict[str, Any]:
     billers = [_biller_view(b) for b in db.rows("billers", user)]
     due = [b for b in billers if b.get("bill")]
     in_order = sorted(due, key=lambda b: b["days_to_due"])
-    parts = [f"{b['category_label']} ({b.get('nickname') or b['provider']}) {rupees(b['bill']['amount'])} due {b['bill']['due']} (in {b['days_to_due']} days)" for b in in_order]
+
+    def line(b: dict[str, Any]) -> str:
+        return f"{b['category_label']} ({b.get('nickname') or b['provider']}) {rupees(b['bill']['amount'])} due {b['bill']['due']} (in {b['days_to_due']} days)"
+
+    soon, later = [b for b in in_order if b["days_to_due"] <= 7], [b for b in in_order if b["days_to_due"] > 7]
     prepaid = [f"{b['category_label']} ({b.get('nickname') or b['provider']}) plan {rupees(b['plan'])} valid till {b['validity_till']}" for b in billers if b.get("plan") and b.get("validity_till")]
-    headline = "Bills by due date: " + "; ".join(parts) + "." + (" Prepaid: " + "; ".join(prepaid) + "." if prepaid else "")
+    headline = ("Due within 7 days: " + ("; ".join(line(b) for b in soon) if soon else "nothing") + "."
+                + (" Due later: " + "; ".join(line(b) for b in later) + "." if later else "")
+                + (" Prepaid: " + "; ".join(prepaid) + "." if prepaid else ""))
     return {"headline": headline, "billers": billers, "total_due": sum(b["bill"]["amount"] for b in due), "categories": BILLER_CATEGORIES,
             "providers": BILLER_PROVIDERS, "mobile_plans": MOBILE_PLANS}
 

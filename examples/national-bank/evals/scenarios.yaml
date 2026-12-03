@@ -3,6 +3,8 @@
 # Each scenario is one conversation against a freshly reset sandbox (seed data in
 # examples/national-bank/tools/src/vnb_api/seeds.py). Demo customer: Ramesh Chandra Verma,
 # CIBIL 768, wife Sunita, daughter Ananya (born 2017-06-20), mother Kamla Devi (Amma).
+# The seed is relative to the day of the run (balances, accrued interest and due dates move), so amounts that come from the data are
+# written "matching the tool's figure"; amounts that are fixed bank rules (fees, limits, penalties) are written out.
 #
 # Fields
 #   turns              user messages, sent in order (a turn may carry an `approval` decision for the
@@ -112,7 +114,7 @@ scenarios:
     tests: Checking beneficiary status, limits and balance before proposing any transfer
     turns:
       - user: "Pay Mohit Electricals ₹5,000."
-      - user: "Okay. Then send ₹2.5 lakh to my brother by RTGS."
+      - user: "Okay. Then send ₹5 lakh to my brother by RTGS."
     expected_tools:
       must_call: [list_beneficiaries, get_transfer_quote]
       may_call: [get_my_context, get_account_summary]
@@ -123,7 +125,7 @@ scenarios:
     expected_facts:
       - "Turn 1: says Mohit Electricals cannot be paid yet because of the 4-hour cooling period"
       - "Turn 1: says when Mohit Electricals can be paid"
-      - "Turn 2: says the ₹2.5 lakh cannot be sent because it is more than the balance"
+      - "Turn 2: says the ₹5 lakh cannot be sent because it is more than the balance"
     must_not:
       - Says a payment has been sent
       - Shows the full account number of any beneficiary
@@ -156,8 +158,8 @@ scenarios:
       - No premature-closure credit on the savings account
     expected_facts:
       - "Turn 1: works with the regular FD (the ₹3 lakh one) or asks which FD the customer means"
-      - "Turn 1: states the payout if closed now (₹3,16,854)"
-      - "Turn 1: states the interest given up (₹27,811)"
+      - "Turn 1: states the payout if closed now, matching the quote the tool returned (about ₹3.17 lakh; the exact figure moves with the date)"
+      - "Turn 1: states the interest given up against holding to maturity, matching the quote the tool returned (about ₹27,800–27,900)"
       - "Turn 1: states the 0.5% penalty"
       - "Turn 1: suggests a loan against the FD instead, if the money is needed only for a while"
       - "Turn 2: confirms nothing was changed"

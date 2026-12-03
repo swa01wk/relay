@@ -171,7 +171,8 @@ async def test_ordinary_replies_cost_no_extra_model_call():
 async def test_the_turn_after_a_rejection_cannot_propose_the_change_again():
     model = ScriptedModel([call("close_account", account_id="CA-1", summary="Close CA-1"), say("Understood, nothing was changed.")])
     text, approvals = await run_turn(model, user_text=f"{ACTION_REJECTED_PREFIX} Close CA-1")
-    assert "close_account" not in model.seen[0]["tools"] and "get_balance" in model.seen[0]["tools"]
+    assert model.seen[0]["tools"] == []  # the turn only acknowledges the decline: no lookups, no change tools
+    assert "declined the change" in model.seen[0]["system"][-1]
     assert not approvals  # the call is refused, not turned into a new approval request
     assert text == "Understood, nothing was changed."
 

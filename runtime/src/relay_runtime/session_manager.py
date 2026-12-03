@@ -135,6 +135,8 @@ class SessionRecord:
     ended: bool = False
     # Who the app says this session is for ({"id", "attributes"?}); None when not given.
     end_user: dict[str, Any] | None = None
+    # Where the session came from (ip, user agent, origin, key kind); operator views only.
+    client: dict[str, Any] | None = None
     turn_manager: TurnManager = field(default_factory=TurnManager)
     playback_tracker: PlaybackTracker | None = None
     interruption_manager: InterruptionManager = field(default_factory=InterruptionManager)
@@ -1846,6 +1848,7 @@ class SessionManager:
         project_id: str,
         agent_id: str,
         end_user: dict[str, Any] | None = None,
+        client: dict[str, Any] | None = None,
     ) -> tuple[SessionRecord, list[RelayEvent]]:
         session_id = str(uuid4())
         trace_id = self.trace_manager.new_trace_id()
@@ -1860,6 +1863,7 @@ class SessionManager:
             token_expires_at=expires,
             playback_tracker=PlaybackTracker(session_id=session_id),
             end_user=dict(end_user) if end_user else None,
+            client=dict(client) if client else None,
         )
         self._attach_playback_handlers(session)
         if self.session_lock is not None:
@@ -1875,7 +1879,12 @@ class SessionManager:
         started = RelayEvent(
             type=EventType.SESSION_STARTED,
             metadata=self._base_metadata(session, source="session_manager"),
-            payload={**minimal_payload_for(EventType.SESSION_STARTED), "agent_id": session.agent_id},
+            payload={
+                **minimal_payload_for(EventType.SESSION_STARTED),
+                "agent_id": session.agent_id,
+                **({"client": session.client} if session.client else {}),
+                **({"end_user": session.end_user} if session.end_user else {}),
+            },
         )
         ready = RelayEvent(
             type=EventType.SESSION_READY,

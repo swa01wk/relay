@@ -86,16 +86,25 @@ def build_session_timeline(events: list[RelayEvent]) -> dict[str, Any]:
 def reconstruct_turns(events: list[RelayEvent]) -> list[dict[str, Any]]:
     """Group events by turn_id with ordered type trail."""
     by_turn: dict[str, list[RelayEvent]] = defaultdict(list)
-    for event in events:
+    # Voice: what the user said is published (TRANSCRIPT_FINAL) before its turn exists, so it has no turn_id. It belongs
+    # to the next turn that starts, which also covers words heard while the previous turn was still being answered.
+    spoken: list[RelayEvent] = []
+    for event in sorted(events, key=lambda e: e.metadata.sequence):
         tid = event.metadata.turn_id
         if tid:
+            if tid not in by_turn and spoken:
+                by_turn[tid].extend(spoken)
+                spoken = []
             by_turn[tid].append(event)
+        elif event.type == EventType.TRANSCRIPT_FINAL:
+            spoken.append(event)
 
     turns: list[dict[str, Any]] = []
     for turn_id, turn_events in by_turn.items():
         turn_events.sort(key=lambda e: e.metadata.sequence)
         types = [e.type.value for e in turn_events]
-        user_text = _first_payload(turn_events, EventType.TRANSCRIPT_FINAL, "text")
+        said = [str(e.payload.get("text")) for e in turn_events if e.type == EventType.TRANSCRIPT_FINAL and e.payload.get("text")]
+        user_text = " ".join(said) if said else None
         assistant_text = _first_payload(turn_events, EventType.RESPONSE_COMPLETED, "text")
         heard = _first_payload(turn_events, EventType.HEARD_TEXT_COMMITTED, "heard_text")
         tools = [

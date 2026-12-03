@@ -51,6 +51,7 @@ class SessionService:
         agent_id: str,
         origin: str | None,
         ip: str | None = None,
+        user_agent: str | None = None,
         user: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Start a session in the key's project. The project comes from the key, never the caller.
@@ -79,12 +80,20 @@ class SessionService:
         await self._project_agents.runtime_for(project.id, agent_id)
         if self._key_alerts is not None:
             await self._key_alerts.key_used(principal, ip)
-        created = await self._create(project_id=project.id, agent_id=agent_id, end_user=end_user)
+        client = _client_info(ip=ip, user_agent=user_agent, origin=origin, auth=principal.kind)
+        created = await self._create(project_id=project.id, agent_id=agent_id, end_user=end_user, client=client)
         self._project_agents.bind_session(created["session_id"], project.id, agent_id)
         return created
 
     async def create_dev(
-        self, *, project_id: str, agent_id: str, user: dict[str, Any] | None = None
+        self,
+        *,
+        project_id: str,
+        agent_id: str,
+        user: dict[str, Any] | None = None,
+        ip: str | None = None,
+        user_agent: str | None = None,
+        origin: str | None = None,
     ) -> dict[str, Any]:
         """Unauthenticated session for local development and tests (``RELAY_DEV_SESSIONS=1``).
 
@@ -94,14 +103,20 @@ class SessionService:
         if os.environ.get("RELAY_DEV_SESSIONS", "").lower() not in ("1", "true", "yes"):
             raise Disabled("dev sessions are disabled; create sessions with POST /v1/sessions and an API key")
         end_user = _clean_end_user(user) if user is not None else None
-        return await self._create(project_id=project_id, agent_id=agent_id, end_user=end_user)
+        client = _client_info(ip=ip, user_agent=user_agent, origin=origin, auth="dev")
+        return await self._create(project_id=project_id, agent_id=agent_id, end_user=end_user, client=client)
 
     async def _create(
-        self, *, project_id: str, agent_id: str, end_user: dict[str, Any] | None = None
+        self,
+        *,
+        project_id: str,
+        agent_id: str,
+        end_user: dict[str, Any] | None = None,
+        client: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Mint a short-lived session token and emit SESSION_STARTED + SESSION_READY."""
         session, events = await self._manager.create_dev_session(
-            project_id=project_id, agent_id=agent_id, end_user=end_user
+            project_id=project_id, agent_id=agent_id, end_user=end_user, client=client
         )
         return {
             "session_id": session.session_id,
@@ -131,6 +146,12 @@ class SessionService:
         """Ordered RP events + metrics/spans waterfall for the session's own token."""
         self.require_token(session_id, token)
         return build_session_timeline(await self._events.for_session(session_id))
+
+
+def _client_info(*, ip: str | None, user_agent: str | None, origin: str | None, auth: str) -> dict[str, Any]:
+    """Who connected, for the operator's views. Client-supplied text is length-capped."""
+    info = {"ip": ip, "user_agent": user_agent, "origin": origin, "auth": auth}
+    return {k: (v[:300] if isinstance(v, str) else v) for k, v in info.items() if v}
 
 
 _MAX_ATTRIBUTES = 20

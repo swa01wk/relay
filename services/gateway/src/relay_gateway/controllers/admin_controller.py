@@ -22,12 +22,24 @@ async def inspector() -> HTMLResponse:
     return HTMLResponse(INSPECTOR_HTML, headers={"Cache-Control": "no-store", "X-Frame-Options": "DENY"})
 
 
+@router.get("/overview")
+async def overview(range: str = Query(default="24h"), authorization: str | None = Header(default=None)) -> dict:
+    admin_service.authorize(authorization)
+    return await admin_service.overview(range_key=range)
+
+
 @router.get("/sessions")
 async def list_sessions(
-    limit: int = Query(default=50, ge=1, le=500), authorization: str | None = Header(default=None)
+    limit: int = Query(default=25, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    range: str = Query(default="30d"),
+    q: str | None = Query(default=None, max_length=200),
+    agent: str | None = Query(default=None, max_length=200),
+    state: str | None = Query(default=None, pattern="^(live|ended|errors)$"),
+    authorization: str | None = Header(default=None),
 ) -> dict:
     admin_service.authorize(authorization)
-    return {"sessions": await admin_service.list_sessions(limit=limit)}
+    return await admin_service.list_sessions(limit=limit, offset=offset, range_key=range, q=q, agent=agent, state=state)
 
 
 @router.get("/sessions/{session_id}")
@@ -38,9 +50,10 @@ async def session_timeline(session_id: str, authorization: str | None = Header(d
 
 @router.get("/audit")
 async def audit_trail(
-    limit: int = Query(default=100, ge=1, le=1000),
+    limit: int = Query(default=25, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
     session_id: str | None = None,
     authorization: str | None = Header(default=None),
 ) -> dict:
     admin_service.authorize(authorization)
-    return {"entries": await admin_service.audit_trail(limit=limit, session_id=session_id)}
+    return await admin_service.audit_trail(limit=limit, offset=offset, session_id=session_id)

@@ -27,6 +27,7 @@ from relay_runtime.hitl_manager import (
 from relay_runtime.model_router import ModelRouter
 from relay_runtime.ports.agent import AgentAdapter
 from relay_runtime.tool_registry import ToolClassification, ToolRegistry
+from relay_runtime.tool_results import shape_for_model
 from relay_runtime.ui_surfaces import (
     FILL_FORM_ACTION,
     FILL_FORM_TOOL_NAME,
@@ -68,6 +69,10 @@ _DECLINED_CORRECTION = (
     "The user declined the change, so nothing is pending and nothing will be saved. Your last message asked them "
     "to approve something, which is wrong. Say in one short sentence that nothing was changed. Do not call tools "
     "and do not ask them to approve anything."
+)
+_DECLINED_TURN = (
+    "The user just declined the change you proposed. Nothing is pending and nothing was saved. Reply in one short "
+    "sentence that nothing was changed. Do not look anything up, do not repeat the numbers and do not ask them to approve anything."
 )
 _APPROVAL_CORRECTION = (
     "Your last message asked the user to approve something, but no approval request exists: nothing is waiting "
@@ -296,12 +301,14 @@ class ToolUsingAgent(AgentAdapter):
                 messages.append({"role": "system", "content": screen})
         messages.extend({"role": "system", "content": text} for text in extra_system if text)
         tools: list[dict[str, Any]] | None = None
-        # The turn that reports a rejection only acknowledges it: the model must not propose the change again
-        # (the rejected change would be handed back to the user as a fresh approval request).
+        # The turn that reports a rejection only acknowledges it: no tools at all, so the model cannot propose the change again
+        # (it would be handed back to the user as a fresh approval request) or look the offer up again and restate it.
         declined_turn = str(context.get("user_text") or "").startswith(ACTION_REJECTED_PREFIX)
         approvals_exist = bool(self.proposal_tools) and request_approval is not None
         proposals_enabled = approvals_exist and not declined_turn
-        if request_action is not None:
+        if declined_turn:
+            messages.append({"role": "system", "content": _DECLINED_TURN})
+        if request_action is not None and not declined_turn:
             # present_ui and app screen actions need only the client; data tools need run_tool.
             tools = [present_ui_tool(), *(self.model_tools if run_tool is not None else [])]
             canvas = canvas_instructions()
@@ -489,7 +496,7 @@ class ToolUsingAgent(AgentAdapter):
                     {
                         "role": "tool",
                         "tool_call_id": call["id"],
-                        "content": json.dumps(result, default=str)[:MAX_TOOL_RESULT_CHARS],
+                        "content": shape_for_model(result, limit=MAX_TOOL_RESULT_CHARS),
                     }
                 )
             if (

@@ -1324,8 +1324,7 @@ def get_fd_closure_quote(deposit_id: str | None = None) -> dict[str, Any]:
     payout = _fd_amount(dep["principal"], rate, held)
     full = _deposit_view(dep)["maturity_amount"]
     headline = (f"Closing it now pays {rupees(payout)}: {rate}% for the {held} days held (the {applicable}% rate for that period less a {penalty}% penalty, "
-                f"instead of the booked {dep['rate']}%), so you give up {rupees(full - payout)} against holding to maturity. "
-                "If the money is only needed for a while, a loan against this FD keeps it earning.")
+                f"instead of the booked {dep['rate']}%), so you give up {rupees(full - payout)} against holding to maturity.")
     return {"headline": headline, **about, "can_close": True, "held_days": held, "booked_rate": dep["rate"], "rate_for_period_held": applicable,
             "penalty": penalty, "rate_paid": rate, "payout": payout, "interest": payout - dep["principal"],
             "if_held_to_maturity": full, "you_give_up": full - payout,
@@ -1438,7 +1437,7 @@ def list_government_schemes() -> dict[str, Any]:
     family = _family_with_ages(cust)
     daughter = next((m for m in family if m["relation"] == "daughter"), None)
     has_ssy = any(a["kind"] == "ssy" for a in db.rows("accounts", user))
-    rows.append({"scheme": "ssy", "name": SMALL_SAVINGS["ssy"]["name"], "kind": "Girl child savings", "summary": f"{SMALL_SAVINGS['ssy']['rate']}% tax-free; ₹250–₹1,50,000 a year for 15 years, matures at 21.",
+    rows.append({"scheme": "ssy", "name": SMALL_SAVINGS["ssy"]["name"], "kind": "Girl child savings", "summary": f"{SMALL_SAVINGS['ssy']['rate']}% tax-free; ₹250–₹1,50,000 a year for 15 years, matures at 21. Can be opened only for a girl under 10.",
                  "eligible": bool(daughter and daughter["age"] < 10) and not has_ssy, "enrolled": has_ssy,
                  "why_not": None if daughter and daughter["age"] < 10 else "Only for a daughter under 10"})
     rows.append({"scheme": "ppf", "name": SMALL_SAVINGS["ppf"]["name"], "kind": "Long-term savings", "summary": f"{SMALL_SAVINGS['ppf']['rate']}% tax-free, 15 years.",

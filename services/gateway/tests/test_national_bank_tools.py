@@ -333,3 +333,31 @@ def test_key_tools_lead_with_a_headline_of_the_facts_customers_need(vnb):
     assert spend["groups"][0]["group"] in spend["headline"] and spend["headline"].count("₹") >= 2
     interest = call(vnb, "get_interest_certificate").json()["headline"]
     assert "TDS deducted so far: ₹0" in interest and "₹40,000" in interest
+
+
+def test_every_read_tool_follows_the_shared_result_shape(vnb):
+    """Relay's tool-result convention (relay_runtime.tool_results): an object; headline / error / fields / message have their types."""
+    from relay_runtime.tool_results import convention_issue
+    from vnb_api.tools import TOOL_SPECS
+
+    checked = 0
+    for name, spec in TOOL_SPECS.items():
+        if spec.classification == "side_effecting":
+            continue
+        response = call(vnb, name)
+        if response.status_code != 200:  # needs arguments the test does not know
+            continue
+        assert convention_issue(response.json()) is None, name
+        checked += 1
+    assert checked >= 20  # the rest need arguments
+    # failures use {"error": <words>, "fields": {<input>: <problem>}} with status 200
+    failure = call(vnb, "open_ssy_account", girl_name="Ananya", girl_dob="2017-12-02", initial_deposit=10000)
+    assert failure.status_code == 200 and convention_issue(failure.json()) is None
+    assert isinstance(failure.json()["error"], str) and isinstance(failure.json()["fields"], dict)
+
+
+def test_the_bills_headline_separates_this_week_from_later(vnb):
+    headline = call(vnb, "list_billers").json()["headline"]
+    soon, later = headline.split("Due later:")
+    assert "Broadband" in soon and "Electricity" in soon and "Piped gas" not in soon
+    assert "Piped gas" in later and "Water" in later
