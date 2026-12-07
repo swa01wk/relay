@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import inspect
 import json
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -25,8 +25,14 @@ def bank(tmp_path, monkeypatch):
     monkeypatch.setenv("BANK_SANDBOX_DIR", str(tmp_path / "sandboxes"))
     monkeypatch.delenv("RELAY_TOOLS_SIGNING_SECRET", raising=False)
     monkeypatch.delenv("BANK_API_TOKEN", raising=False)
+    from bank_api import logic
     from bank_api.main import app
 
+    # The seeded customer pays each credit card statement two days before it is due, so whether
+    # the latest statement is "due" depends on the day of the month. Pin the clock to the 20th
+    # (statement day is the 15th) so the suite does not pass or fail with the calendar.
+    real = logic._now()
+    monkeypatch.setattr(logic, "_now", lambda: real.replace(day=20, hour=12, minute=0, second=0, microsecond=0))
     return TestClient(app)
 
 
