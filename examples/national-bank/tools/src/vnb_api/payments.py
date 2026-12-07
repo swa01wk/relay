@@ -58,7 +58,7 @@ def transfer_between_own_accounts(from_account: str, to_account: str, amount: in
         _post(user, amount=value, direction="credit", narration=f"BY TRANSFER-INB OWN A/C {src['number']} {note}--".replace("  ", " "),
               category="transfer", counterparty=f"Own account {src['id']}", channel="intra_bank", account_id=dst["id"])
     return {"transfer": {"reference": out["ref"], "amount": value, "from": src["id"], "to": dst["id"]},
-            "message": f"{rupees(value)} moved from {src['id']} to {dst['id']} (ref {out['ref']})."}
+            "message": f"{rupees(value)} moved from your account ending {src['number'][-4:]} to your account ending {dst['number'][-4:]} (ref {out['ref']})."}
 
 
 # ---------------------------------------------------------------- bills
@@ -85,7 +85,17 @@ def list_billers() -> dict[str, Any]:
     user = current_user()
     billers = [_biller_view(b) for b in db.rows("billers", user)]
     due = [b for b in billers if b.get("bill")]
-    return {"billers": billers, "total_due": sum(b["bill"]["amount"] for b in due), "categories": BILLER_CATEGORIES,
+    in_order = sorted(due, key=lambda b: b["days_to_due"])
+
+    def line(b: dict[str, Any]) -> str:
+        return f"{b['category_label']} ({b.get('nickname') or b['provider']}) {rupees(b['bill']['amount'])} due {b['bill']['due']} (in {b['days_to_due']} days)"
+
+    soon, later = [b for b in in_order if b["days_to_due"] <= 7], [b for b in in_order if b["days_to_due"] > 7]
+    prepaid = [f"{b['category_label']} ({b.get('nickname') or b['provider']}) plan {rupees(b['plan'])} valid till {b['validity_till']}" for b in billers if b.get("plan") and b.get("validity_till")]
+    headline = ("Due within 7 days: " + ("; ".join(line(b) for b in soon) if soon else "nothing") + "."
+                + (" Due later: " + "; ".join(line(b) for b in later) + "." if later else "")
+                + (" Prepaid: " + "; ".join(prepaid) + "." if prepaid else ""))
+    return {"headline": headline, "billers": billers, "total_due": sum(b["bill"]["amount"] for b in due), "categories": BILLER_CATEGORIES,
             "providers": BILLER_PROVIDERS, "mobile_plans": MOBILE_PLANS}
 
 
@@ -172,10 +182,13 @@ def set_bill_autopay(biller_id: str, enabled: bool, max_amount: int | None = Non
         cap = _amount(max_amount or 0, "max_amount") if max_amount else (biller.get("bill") or {}).get("amount", 0) * 2 or 5000
         if isinstance(cap, dict):
             return cap
-        if transactional_account(user, from_account) is None:
+        account = transactional_account(user, from_account)
+        if account is None:
             return _error("Autopay must debit an open savings or current account", from_account="not your account")
         biller["autopay"] = {"max_amount": cap, "from_account": from_account.upper(), "since": _today().isoformat()}
-        message = f"Autopay on for {biller['provider']}: bills up to {rupees(cap)} are paid on the due date from {from_account.upper()}; above that you get an SMS to pay yourself."
+        # Name the account the way the customer knows it (last four digits), never by its internal id.
+        message = (f"Autopay on for {biller['provider']}: bills up to {rupees(cap)} are paid on the due date from your account "
+                   f"ending {account['number'][-4:]}; above that you get an SMS to pay yourself.")
     else:
         biller["autopay"] = None
         message = f"Autopay off for {biller['provider']}."

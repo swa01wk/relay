@@ -17,6 +17,7 @@ from relay_runtime.ports.tools import ToolExecutor
 from relay_runtime.hitl_manager import HITLManager
 from relay_runtime.observability import STAGE_TOOL, emit_trace_span
 from relay_runtime.tool_registry import ToolClassification, ToolRegistry
+from relay_runtime.tool_results import convention_issue
 from relay_runtime.turn_cancellation import TurnCancellation
 from relay_runtime.trace_manager import TraceManager
 
@@ -37,6 +38,14 @@ class RegistryToolExecutor:
     default_timeout_seconds: float = 30.0
     read_only_retries: int = 1
     hitl_for_session: HitlLookup | None = None
+    _convention_warned: set[str] = field(default_factory=set, repr=False)
+
+    def _check_result_convention(self, tool_name: str, result: Any) -> None:
+        """Warn once per tool when its result breaks the tool-result convention (see ``tool_results``); values are never logged."""
+        issue = convention_issue(result)
+        if issue and tool_name not in self._convention_warned:
+            self._convention_warned.add(tool_name)
+            logger.warning("tool result breaks the convention tool=%s issue=%s", tool_name, issue)
 
     async def execute(
         self,
@@ -327,6 +336,7 @@ class RegistryToolExecutor:
                 error=out_err,
             )
             return {"error": out_err}
+        self._check_result_convention(tool_name, result)
 
         if context is not None and turn_id is not None:
             if not context.merge_tool_result(

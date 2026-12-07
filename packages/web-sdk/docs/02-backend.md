@@ -72,7 +72,7 @@ Relay builds the assistant's forms from a write tool's `input_schema` (backend c
 - **Nested or repeated parts** (line items, attendees, addresses): forms have flat fields only, so add a separate tool per part (`add_order_line`, `remove_order_line`, `add_attendee`) instead of an array inside `create_order`.
 - **Multi-step forms and wizards:** one tool per step that saves on its own; otherwise one tool for the final submit with every field.
 - **Updates:** `update_<entity>` takes the id plus every editable field, all optional. Add a dedicated tool for each change users make often on its own (`set_order_status`, `assign_ticket`, `reschedule_meeting`) — it gives a small, focused form and a clearer approval message.
-- **Results:** return the saved record with its id (`{"order": {...}}`) so the assistant can confirm what changed and the app can refresh. On a validation or business failure return `200 {"error": "<what is wrong, in words the user understands>", "fields": {"<field>": "<problem>"}}` — Relay then reports the save as failed and the user can fix the form and resubmit.
+- **Results:** return the saved record with its id (`{"order": {...}}`) and a `message` saying what changed, so the assistant can confirm it and the app can refresh (result shape below). On a validation or business failure return `200 {"error": "<what is wrong, in words the user understands>", "fields": {"<field>": "<problem>"}}` — Relay then reports the save as failed and the user can fix the form and resubmit.
 - **Descriptions say what changes**: "Creates an order for a customer and reserves stock. Use `add_order_line` afterwards to add products."
 
 ### Step 3: Fill the gaps with the common tools for **every** entity
@@ -137,10 +137,39 @@ Design rules:
 - Build the whole catalog from §0, not a sample of it. One tool = one clear question about the data (`list_orders`, `get_customer`, `aggregate_orders`). Prefer filters (`status`, `customer_id`, `limit`) over near-duplicate tools. Every `list_` tool with no arguments returns everything (up to `limit`), so "show all X" works.
 - Write descriptions for the model: what it returns, every filter, units and currency, and when to use it instead of a similar tool ("for totals use `aggregate_orders`").
 - Always return an object (`{"orders": [...], "total": 80}`), never a bare list; include totals.
-- Keep results small (default `limit` ≈ 50); the model sees at most ~6,000 characters per result.
+- Keep results small (default `limit` ≈ 50); the model sees at most ~6,000 characters per result. Past that the text is cut and the model is told it was cut.
 - Return business errors as `200 {"error": "not_found"}` so the model can explain them.
+- Use the same result shape in every tool (next section).
 - Read-only tools must not change data.
 - Define each tool **once** (function + description + schema) and generate both `GET /tools` and `POST /tools/{name}` from that table, so they cannot drift.
+
+### Result shape (the same in every tool)
+
+A result is a JSON object. Four keys mean the same thing in every tool, so the model can rely on them; everything else is your data under your own keys (`orders`, `customer`, `total`, …) and is never renamed:
+
+| Key | Type | Use |
+|---|---|---|
+| `headline` | string, optional | One plain sentence with the facts the user most needs, built from the data you are returning: the amount, the deadline, the penalty, the limit, the count and the top item. Add it where the model keeps leaving a fact out; leave it off where the data speaks for itself |
+| `error` | string | A failure, in words the user understands: `"No order 4471"`, not `"KeyError"`. Return it with status `200` |
+| `fields` | object | With `error`: which input is wrong and why, `{"quantity": "at most 20 per order"}` |
+| `message` | string | Write tools: what the change did, `"Order 4471 cancelled; the refund of 1,200 is on its way"` |
+
+```json
+{
+  "headline": "3 orders are overdue; the oldest is #4471 (12 days), 4,800 in total.",
+  "orders": [{"id": 4471, "status": "overdue", "days_overdue": 12, "amount": 1800}],
+  "total": 3
+}
+```
+
+```json
+{"error": "Quantity is above the limit", "fields": {"quantity": "at most 20 per order"}}
+```
+
+- Write the `headline` in the app's own words and numbers. It states facts, not instructions, and it does not replace the data: the model still gets every other field, and the app's screens can still use them.
+- The model reads `headline`, `error`, `fields` and `message` first, before the rest of the result, so a long result can never cut them off. The text is not escaped, so a currency sign or an accented name arrives as written.
+- Never put ids, internal codes or secrets in a `headline`, `error` or `message`: the assistant repeats them to the user. Say "your account ending 4821", not the internal account id.
+- If a result breaks the shape (not an object, or `error` is not a string), the assistant still works, and the operator's log shows one warning per tool.
 
 ### Template (Python / FastAPI) — any language works if it follows the contract
 

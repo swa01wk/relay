@@ -32,6 +32,9 @@ _MS_METRICS = {
     "voice.user_stop_to_first_audio_ms": "voice_response",
     "turn.endpointing_delay_ms": "endpointing_delay",
     "transport.connect_latency_ms": "transport_connect",
+    "model.round_ms": "model_round",
+    "tools.round_ms": "tools_round",
+    "turn.queue_wait_ms": "queue_wait",
 }
 
 
@@ -104,6 +107,23 @@ class PrometheusMetricsBridge:
         )
         self.model_ttft = Histogram(
             "relay_model_ttft_seconds", "Time to first model token", buckets=_LATENCY_BUCKETS, registry=r
+        )
+
+        self.model_round = Histogram(
+            "relay_model_round_seconds", "One model call, start to end of its stream (a turn can make several)",
+            buckets=_LATENCY_BUCKETS, registry=r,
+        )
+        self.model_rounds = Histogram(
+            "relay_turn_model_rounds", "Model calls per turn (tool rounds and reply guards included)",
+            buckets=(1, 2, 3, 4, 5, 6, 8, 10), registry=r,
+        )
+        self.tools_round = Histogram(
+            "relay_tools_round_seconds", "Wall time of one round of tool calls (parallel calls overlap)",
+            buckets=_LATENCY_BUCKETS, registry=r,
+        )
+        self.queue_wait = Histogram(
+            "relay_turn_queue_wait_seconds", "A user message waiting behind earlier work on its session",
+            buckets=_LATENCY_BUCKETS, registry=r,
         )
 
         self.tool_calls = Counter("relay_tool_calls", "Tool calls by outcome", ["tool", "outcome"], registry=r)
@@ -207,6 +227,9 @@ class PrometheusMetricsBridge:
             self.model_tokens.labels(model, "output").inc(int(details.get("output_tokens") or 0))
             if isinstance(details.get("cost_usd"), (int, float)):
                 self.model_cost.labels(model).inc(float(details["cost_usd"]))
+            return
+        if name == "turn.model_rounds" and isinstance(value, (int, float)) and value >= 0:
+            self.model_rounds.observe(float(value))
             return
         histogram = _MS_METRICS.get(str(name))
         if histogram and isinstance(value, (int, float)) and value >= 0:

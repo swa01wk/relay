@@ -203,8 +203,9 @@ TOOL_SPECS: dict[str, ToolSpec] = {
     ),
     "get_fd_closure_quote": ToolSpec(
         logic.get_fd_closure_quote,
-        "What closing a fixed deposit early pays: rate for the period held minus the penalty, payout, what is given up vs. maturity, and the loan-against-FD alternative.",
-        {"deposit_id": DEPOSIT}, ("deposit_id",),
+        "What closing a fixed deposit early pays: rate for the period held minus the penalty, payout, what is given up vs. maturity, and the loan-against-FD alternative. "
+        "Leave deposit_id out to get a quote for every active fixed deposit (which ones can be closed, e.g. tax savers can't).",
+        {"deposit_id": DEPOSIT}, (),
     ),
     "close_fixed_deposit": ToolSpec(
         logic.close_fixed_deposit, "Closes a fixed deposit before maturity and credits the payout to savings. Read get_fd_closure_quote first.",
@@ -226,7 +227,7 @@ TOOL_SPECS: dict[str, ToolSpec] = {
     "open_ssy_account": ToolSpec(
         logic.open_ssy_account,
         "Opens a Sukanya Samriddhi account for a daughter under 10 with a first deposit of ₹250–₹1,50,000.",
-        {"girl_name": {"type": "string", "minLength": 1, "title": "Daughter's name"}, "girl_dob": DATE | {"title": "Date of birth"},
+        {"girl_name": {"type": "string", "minLength": 1, "title": "Daughter's name"}, "girl_dob": DATE | {"title": "Date of birth", "description": "For a daughter in the profile, copy it from get_my_context → family; never work it out from an age"},
          "initial_deposit": AMOUNT | {"minimum": 250, "maximum": 150000, "title": "First deposit (₹)"}},
         ("girl_name", "girl_dob", "initial_deposit"),
         SE,
@@ -249,7 +250,8 @@ TOOL_SPECS: dict[str, ToolSpec] = {
          "reason": {"type": "string", "enum": list(logic.STOP_REASONS), "title": "Reason"}},
         ("cheque_from", "reason"), SE,
     ),
-    "get_debit_card": ToolSpec(logic.get_debit_card, "The debit card: status, daily ATM and shop/online limits, international use, any replacement on the way."),
+    "get_debit_card": ToolSpec(logic.get_debit_card, "The debit card: status, daily ATM and shop/online limits, international use, any replacement on the way, and what blocking it means "
+        "(permanent, replacement fee incl. GST, the 3-day complaint window for unrecognised debits)."),
     "block_debit_card": ToolSpec(
         logic.block_debit_card,
         "Blocks the debit card permanently (lost, stolen, damaged, suspected misuse) and optionally orders a replacement (₹300 + GST; free if damaged).",

@@ -44,6 +44,7 @@ async def create_session(
     request: Request,
     authorization: str | None = Header(default=None),
     origin: str | None = Header(default=None),
+    user_agent: str | None = Header(default=None),
 ) -> SessionCreateResponse:
     """Start a session with a project key: secret (server) or publishable (browser)."""
     ip = client_ip(request)
@@ -53,18 +54,27 @@ async def create_session(
         agent_id=body.agent_id,
         origin=origin,
         ip=ip,
+        user_agent=user_agent,
         user=body.user.model_dump(exclude_defaults=True) if body.user else None,
     )
     return SessionCreateResponse(**created)
 
 
 @router.post("/dev/sessions", response_model=SessionCreateResponse)
-async def create_dev_session(body: DevSessionCreateRequest) -> SessionCreateResponse:
+async def create_dev_session(
+    body: DevSessionCreateRequest,
+    request: Request,
+    origin: str | None = Header(default=None),
+    user_agent: str | None = Header(default=None),
+) -> SessionCreateResponse:
     """Local development only (``RELAY_DEV_SESSIONS=1``): no key, caller names the project."""
     created = await session_service.create_dev(
         project_id=body.project_id,
         agent_id=body.agent_id,
         user=body.user.model_dump(exclude_defaults=True) if body.user else None,
+        ip=client_ip(request),
+        user_agent=user_agent,
+        origin=origin,
     )
     return SessionCreateResponse(**created)
 

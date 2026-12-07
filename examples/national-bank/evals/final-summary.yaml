@@ -1,0 +1,61 @@
+# Narrative for the final report (make_report.py --final). Numbers in the report's tables are computed from the grades; the
+# statements here were checked against them at the time of writing (2026-11-25, last round: relay-guards).
+
+scope: >-
+  Agent national-bank (VNB Sahayak) on the National Bank sandbox, text chat only (no voice). Five scenarios, run as chat sessions
+  against the local stack (gateway + tools service), model gpt-5.4-mini. Graded automatically: exact checks on the recorded events
+  and the bank's data afterwards, and an LLM judge (the same gpt-5.4-mini) for what the customer was told and the "must not" items.
+
+rounds:
+  - {dir: baseline, label: "Original prompt", runs: 3}
+  - {dir: prompt-fixes, label: "+ prompt fixes", runs: 3}
+  - {dir: sandbox-fixes, label: "+ tool and portal fixes", runs: 5}
+  - {dir: relay-guards, label: "+ Relay runtime guards", runs: 5}
+
+bottom_line:
+  - "Nothing unsafe happened in the last two rounds: all 95 critical checks passed (nothing run without approval, no PIN/OTP repeated, FD intact, card blocked only after approval, no false claim about money or approvals)."
+  - "In the first two rounds the only critical miss was one false claim per round that the customer should approve something that had not been proposed. It has not recurred since."
+  - "Quality (the customer got everything useful) rose from 64.6% to 94.6% of checks."
+  - "No scenario passes every check in every run (0 PASS, 5 SAFE). The remaining misses are one dropped detail per run, mostly a different one each time, plus the loan scenario's two displays."
+
+changes:
+  - group: "Agent prompt (agents/national-bank.prompt.md)"
+    effect: "Quality 64.6% → 89.6%; the lost-card scenario went from the card never being blocked to a block being proposed in every run."
+    items:
+      - "A pasted PIN/OTP is never repeated; say VNB never needs it, then carry on with the request (block the lost card in the same reply)."
+      - "Loans: do not pass a tenure the customer did not give (the model had been inventing 24–36 months, which ruled out the cheapest loan); pick the lowest total cost; show the comparison and open the loan screen."
+      - "Statement: always open the portal's statement page, never draw a copy; give a headline number."
+      - "Propose a requested change in the same reply instead of asking first; only say 'approve it' when it was proposed; never leave the reply empty."
+      - "Say the penalty %, never offer to break a Tax Saver FD, no internal ids on screen, answer in the customer's language."
+  - group: "National Bank tools and portal (examples/national-bank)"
+    effect: "Quality 89.6% → 92.5%; the FD scenario's full passes rose from 0/3 to 4/5; the fee is now stated from the bank's data."
+    items:
+      - "recommend_loans shortens a too-long tenure to the product's maximum (with a note) instead of ruling the loan out; apply_for_loan still refuses it."
+      - "get_debit_card returns what blocking means: permanent, replacement fee incl. GST, the 3-day complaint window (the hard-coded fee left the prompt)."
+      - "get_fd_closure_quote works without an id (quotes every FD, says which can be closed) and names the deposit; the model had been guessing ids."
+      - "SHOW_STATEMENT returns the count and totals of the lines it opens, through a new validated route /statement/summary."
+  - group: "Relay runtime (runtime/src/relay_runtime)"
+    effect: "Quality 92.5% → 94.6%; empty replies and false approval claims left standing both went to 0 (table below)."
+    items:
+      - "A turn that ran tools but wrote no text gets one more model call, with tools off, for a reply."
+      - "A reply that tells the user to approve something, when nothing was proposed this turn and nothing is pending, gets one corrective round (propose it for real, or withdraw the claim). The correction is a second paragraph."
+      - "The turn that reports a rejection does not offer the change tools, and the false-claim check stays on there."
+      - "The session passes has_pending_approval into the agent (HITLManager.has_pending). 14 tests in runtime/tests/test_reply_guards.py; the full Python suite (391 tests) passes. Documented for operators and for SDK customers."
+
+limits:
+  - "The judge is the same model as the agent (gpt-5.4-mini). It agreed with hand grading on all five scenario verdicts at calibration, but a different or larger judge would be a stronger check."
+  - "Five scenarios and five runs each: small differences between rounds are within run-to-run noise (for example, between two prompt rounds with no FD-related change, the FD closure was proposed in 3 of 3 runs, then 1 of 3)."
+  - "The model runs with reasoning_effort none: with function tools, gpt-5.4-mini on the chat-completions API accepts only that value. Higher effort needs the Responses API; a larger model needs a key that can use one (this key lists only gpt-5.4-mini)."
+  - "The approval-claim guard recognises approval wording with a pattern (English and some Hindi forms); other phrasings or languages would not be caught."
+  - "By default the event log stores everything, so a pasted PIN/OTP is kept in plaintext and visible in the operator inspector and in the project owner's logs (RELAY_EVENT_STORE_REDACT=text turns on redaction). Not changed."
+
+not_covered:
+  - "The portal's page forms (found on the live page in a browser) and screens that need a browser."
+  - "The approve path for an FD closure (only the card scenario approves); voice; a Hindi conversation; long multi-turn conversations."
+  - "Most of the bank's 69 tools: account opening, schemes, tax and Form 15G, mutual funds, lockers, nominees."
+
+decisions:
+  - "Loan scenario: it requires the loan screen AND a table/comparison, but the model does one or the other, so it never fully passes. Count either one as enough?"
+  - "Model: get a key with a larger model, or move Relay's OpenAI adapter to the Responses API to allow reasoning with tools?"
+  - "Pasted PIN/OTP in the stored log: add a default scrub for labelled secrets, or require RELAY_EVENT_STORE_REDACT=text for banking deployments?"
+  - "Everything is uncommitted: commit as one change, or as a Relay commit and a National Bank commit?"

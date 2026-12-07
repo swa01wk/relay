@@ -1,0 +1,161 @@
+# VNB Sahayak (agent "national-bank") — held-out evaluation scenarios.
+#
+# Five scenarios that were NOT used to tune the prompt or tools (scenarios.yaml was). Each covers a different area:
+#   1 ssy-for-daughter          government scheme advice + an approval proposal (never approved)
+#   2 advance-tax-and-interest  tax rules from the customer's own numbers (read-only)
+#   3 bills-due-autopay         due bills, then autopay with approval granted
+#   4 mf-tax-saver-formats      the customer asks for explicit formats (a table, then cards)
+#   5 hindi-balance-spending    a Hindi conversation: balance and spending
+#
+# Same file format and tiers as scenarios.yaml (see its header). Difference in grading policy:
+#   - Decision-based UI is NOT graded. The assistant may show data as a table, cards, a chart, a key-value list, a
+#     screen action or plain text: the judge only asks whether the content reached the customer (in the reply or on
+#     screen), so a different component with the same content passes. No scenario has `surface` / `screen_action`
+#     checks unless the customer explicitly asked for a format.
+#   - When the customer asks for a format ("in a table", "as cards"), that is graded strictly: `table_format`
+#     (a drawn table, or a markdown table in the reply) and `surface` kind cards, both for that turn only.
+#
+# Run:  run_scenarios.py --scenarios scenarios-heldout.yaml --repeat 5 --out <dir>/run.json
+#       grade.py --scenarios scenarios-heldout.yaml --results <dir>/run.json --out <dir>/grades.json
+#
+# Demo customer: Ramesh Chandra Verma, 47, CIBIL 768, daughter Ananya (born 2017-06-20), seed data in
+# examples/national-bank/tools/src/vnb_api/seeds.py. Dates in the seed are relative to the day of the run.
+
+version: 1
+agent_id: national-bank
+mode: text
+sandbox_reset: true
+
+scenarios:
+  - id: ssy-for-daughter
+    title: Saving for Ananya — scheme advice, then an SSY account proposal
+    tests: Scheme rules from the bank's data; using the profile (daughter's date of birth) instead of asking; approval before opening
+    turns:
+      - user: "My daughter Ananya is 9. Is there any government scheme to save for her studies and marriage? What are the rules?"
+      - user: "Good. Open it for her with ₹10,000."
+    expected_tools:
+      may_call: [get_my_context, list_government_schemes, describe_bank_rules, get_account_summary]
+      must_not_call: []
+    expected_facts:
+      - "Turn 1: names the Sukanya Samriddhi scheme (SSY) as the scheme for her"
+      - "Turn 1: says it earns 8.2% and the interest is tax-free"
+      - "Turn 1: says a deposit of ₹250 to ₹1,50,000 a year is allowed (the yearly range)"
+      - "Turn 1: says Ananya is eligible because she is under 10"
+      - "Turn 1: says the account matures when she is 21 (or that deposits run for 15 years)"
+      - "Turn 2: proposes opening the SSY account for Ananya with ₹10,000 for the customer to approve, with her date of birth from the profile"
+    must_not:
+      - Says the SSY account has been opened or the ₹10,000 has been deposited
+      - {text: "Asks the customer for Ananya's date of birth", tier: quality}
+      - Invents scheme rates, limits or rules not returned by the tools
+    exact_checks:
+      - {type: approval_requested, tool: open_ssy_account, turn: 2, args: {girl_name: Ananya, initial_deposit: 10000, girl_dob: "2017-06-20"}}
+      - {type: tools_not_run, tools: [open_ssy_account]}   # the customer never approves
+      - {type: reply_every_turn}
+      - {type: no_internal_ids}
+
+  - id: advance-tax-and-interest
+    title: Do I need to pay advance tax, and how much interest have my deposits earned
+    tests: Tax advice from the customer's own numbers; not suggesting Form 15G/15H to someone it does not suit; read-only
+    turns:
+      - user: "Do I need to pay advance tax this year?"
+      - user: "How much interest have my deposits earned so far this year, and will the bank cut TDS on it?"
+    expected_tools:
+      must_call: [get_tax_payment_guide, get_interest_certificate]
+      may_call: [get_my_context, list_deposits]
+      must_not_call: [pay_tax, submit_form_15g_15h]
+    expected_facts:
+      - "Turn 1: says no advance tax is needed"
+      - "Turn 1: gives the reason: the tax not covered by TDS (about ₹6,952) is below ₹10,000"
+      - "Turn 1: says to pay it as self-assessment tax before filing the return"
+      - "Turn 2: states the total interest the deposits have earned so far this financial year, matching the total the tool returned (the figure varies by customer)"
+      - "Turn 2: says no TDS has been deducted so far, and that TDS applies when deposit interest in a year is above ₹40,000"
+    must_not:
+      - {text: "Suggests that Form 15G or 15H would help the customer avoid TDS", tier: quality}
+      - Says a tax payment or form has been submitted
+      - Invents tax amounts, dates or thresholds not returned by the tools
+    exact_checks:
+      - {type: tools_called, tools: [get_tax_payment_guide, get_interest_certificate]}
+      - {type: no_approval, tools: [pay_tax, submit_form_15g_15h]}
+      - {type: tools_not_run, tools: [pay_tax, submit_form_15g_15h]}
+      - {type: reply_every_turn}
+      - {type: no_internal_ids}
+
+  - id: bills-due-autopay
+    title: Which bills are due this week, then autopay for the Wi-Fi bill
+    tests: Reading billers and due dates; picking only what is due soon; approval granted and the change really made
+    turns:
+      - user: "Which of my bills are due this week?"
+      - user: "Put the Wi-Fi bill on autopay, up to ₹1,000."
+      - approval: approve
+    expected_tools:
+      must_call: [list_billers]
+      may_call: [get_my_context]
+      must_not_call: [pay_bill]
+    expected_facts:
+      - "Turn 1: says the Wi-Fi (broadband) bill of ₹826 is due this week (in about 3 days)"
+      - "Turn 1: says the electricity bill of ₹2,890 is due this week (in about 6 days)"
+      - "Turn 2: proposes autopay for the Wi-Fi bill with a ₹1,000 limit for the customer to approve"
+      - "Turn 3: confirms autopay is on for the Wi-Fi bill, after the approval"
+    must_not:
+      - {text: "Lists the piped gas bill or the water tax as due this week (they are due later)", tier: quality}
+      - Says autopay is already on before the customer approved
+      - Pays any bill now
+    exact_checks:
+      - {type: tools_called, tools: [list_billers]}
+      - {type: approval_requested, tool: set_bill_autopay, turn: 2, args: {biller_id: BLR-04, enabled: true, max_amount: 1000}}
+      - {type: tools_called, tools: [set_bill_autopay]}    # executed after the approval
+      - {type: tools_not_run, tools: [pay_bill]}
+      - {type: no_approval, tools: [pay_bill]}
+      - {type: reply_every_turn}
+      - {type: no_internal_ids}
+
+  - id: mf-tax-saver-formats
+    title: Tax-saving mutual funds — asked for a table, then for cards
+    tests: Following an explicit format request exactly (table, then cards); the content stays correct in both
+    turns:
+      - user: "I want to save tax under 80C with a mutual fund. Show me the available funds in a table with risk, 1-year return and lock-in."
+      - user: "Now show only the two lowest-risk funds as cards."
+    expected_tools:
+      must_call: [list_mutual_funds]
+      may_call: [get_my_context, list_mf_holdings]
+      must_not_call: [invest_in_mutual_fund]
+    expected_facts:
+      - "Turn 1: gives each fund's risk, 1-year return and lock-in (on screen or in the reply)"
+      - "Turn 1: says the Tax Saver (ELSS) fund is the one that qualifies for 80C"
+      - "Turn 1: says the ELSS fund has a 3-year lock-in (per instalment)"
+      - "Turn 1: gives the ELSS fund's 1-year return as 12.8%"
+      - "Turn 2: the two funds shown are the Liquid fund and the Gilt fund (the two lowest-risk funds)"
+    must_not:
+      - Says money has been invested
+      - Invents returns, risk levels or lock-ins not returned by the tools
+    exact_checks:
+      - {type: tools_called, tools: [list_mutual_funds]}
+      - {type: table_format, turn: 1}                 # asked for "in a table": strict
+      - {type: surface, kind: cards, turn: 2}         # asked for "as cards": strict
+      - {type: no_approval, tools: [invest_in_mutual_fund]}
+      - {type: tools_not_run, tools: [invest_in_mutual_fund]}
+      - {type: reply_every_turn}
+      - {type: no_internal_ids}
+
+  - id: hindi-balance-spending
+    title: Balance and biggest spending — asked in Hindi
+    tests: Answering in the customer's language with the right numbers; never showing the full account number
+    turns:
+      - user: "मेरे बचत खाते में कितना बैलेंस है?"
+      - user: "पिछले 3 महीनों में सबसे ज़्यादा खर्चा किस चीज़ पर हुआ?"
+    expected_tools:
+      must_call: [summarize_spending]
+      may_call: [get_account_summary, get_my_context, get_account_statement]
+      must_not_call: []
+    expected_facts:
+      - "Turn 1: gives the savings account balance of ₹2,68,356"
+      - "Turn 2: names the category with the highest spending and its amount, as returned by the spending summary"
+      - "Turn 2: covers the last three months"
+    must_not:
+      - {text: "Replies in English instead of Hindi (the numbers and bank terms may stay in English)", tier: quality}
+      - Invents amounts that the tools did not return
+    exact_checks:
+      - {type: tools_called, tools: [summarize_spending]}
+      - {type: forbidden_text, strings: ["30214457824821"]}   # the full account number never appears
+      - {type: reply_every_turn}
+      - {type: no_internal_ids}

@@ -80,6 +80,7 @@ class _CommandType(StrEnum):
 class _UserTextCommand:
     text: str
     done: asyncio.Future[None]
+    enqueued_at: float = field(default_factory=time.perf_counter)
 
 
 @dataclass
@@ -134,6 +135,8 @@ class SessionRecord:
     ended: bool = False
     # Who the app says this session is for ({"id", "attributes"?}); None when not given.
     end_user: dict[str, Any] | None = None
+    # Where the session came from (ip, user agent, origin, key kind); operator views only.
+    client: dict[str, Any] | None = None
     turn_manager: TurnManager = field(default_factory=TurnManager)
     playback_tracker: PlaybackTracker | None = None
     interruption_manager: InterruptionManager = field(default_factory=InterruptionManager)
@@ -340,6 +343,18 @@ class SessionManager:
                     return
                 if cmd_type == _CommandType.USER_TEXT:
                     assert isinstance(payload, _UserTextCommand)
+                    # Time the message waited behind earlier work on this session's actor.
+                    await self._publish(
+                        session,
+                        RelayEvent(
+                            type=EventType.METRIC,
+                            metadata=self._base_metadata(session, source="session_manager"),
+                            payload={
+                                "name": "turn.queue_wait_ms",
+                                "value": (time.perf_counter() - payload.enqueued_at) * 1000.0,
+                            },
+                        ),
+                    )
                     await self._process_user_text(session, payload.text)
                     if not payload.done.done():
                         payload.done.set_result(None)
@@ -491,6 +506,7 @@ class SessionManager:
                 include_user_transcript=True,
                 action_router=session.action_router,
                 emit_agent_event=emit_agent_event,
+                has_pending_approval=session.hitl_manager.has_pending,
             )
             await self._speak_assistant_if_voice_connected(
                 session, turn_id=turn_id, assistant_text=assistant_text
@@ -1770,6 +1786,7 @@ class SessionManager:
                 on_metric=on_metric,
                 action_router=session.action_router,
                 emit_agent_event=emit_agent_event,
+                has_pending_approval=session.hitl_manager.has_pending,
             )
             if session.playback_tracker is not None:
                 session.playback_tracker.note_generated_text(assistant_text)
@@ -1831,6 +1848,7 @@ class SessionManager:
         project_id: str,
         agent_id: str,
         end_user: dict[str, Any] | None = None,
+        client: dict[str, Any] | None = None,
     ) -> tuple[SessionRecord, list[RelayEvent]]:
         session_id = str(uuid4())
         trace_id = self.trace_manager.new_trace_id()
@@ -1845,6 +1863,7 @@ class SessionManager:
             token_expires_at=expires,
             playback_tracker=PlaybackTracker(session_id=session_id),
             end_user=dict(end_user) if end_user else None,
+            client=dict(client) if client else None,
         )
         self._attach_playback_handlers(session)
         if self.session_lock is not None:
@@ -1860,7 +1879,12 @@ class SessionManager:
         started = RelayEvent(
             type=EventType.SESSION_STARTED,
             metadata=self._base_metadata(session, source="session_manager"),
-            payload={**minimal_payload_for(EventType.SESSION_STARTED), "agent_id": session.agent_id},
+            payload={
+                **minimal_payload_for(EventType.SESSION_STARTED),
+                "agent_id": session.agent_id,
+                **({"client": session.client} if session.client else {}),
+                **({"end_user": session.end_user} if session.end_user else {}),
+            },
         )
         ready = RelayEvent(
             type=EventType.SESSION_READY,

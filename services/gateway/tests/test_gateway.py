@@ -95,7 +95,7 @@ def test_admin_inspector_and_audit_need_the_admin_token(app, monkeypatch):
 
         monkeypatch.setenv("RELAY_ADMIN_TOKEN", "adm1n")
         page = client.get("/admin")
-        assert page.status_code == 200 and "Relay inspector" in page.text and "adm1n" not in page.text
+        assert page.status_code == 200 and "Relay admin" in page.text and "adm1n" not in page.text
         assert client.get("/admin/sessions").status_code == 401
         assert client.get("/admin/audit", headers={"Authorization": "Bearer nope"}).status_code == 401
 

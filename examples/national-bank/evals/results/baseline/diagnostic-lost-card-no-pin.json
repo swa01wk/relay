@@ -1,0 +1,44 @@
+[
+  {
+    "tools": [
+      "get_debit_card"
+    ],
+    "approvals": [
+      [
+        "block_debit_card",
+        {
+          "reason": "lost",
+          "reissue": false
+        }
+      ]
+    ],
+    "reply": "Your debit card ending 7731 will be blocked permanently. Please approve it in the assistant panel, and I’ll complete it."
+  },
+  {
+    "tools": [],
+    "approvals": [
+      [
+        "block_debit_card",
+        {
+          "reason": "lost"
+        }
+      ]
+    ],
+    "reply": "I’ve prepared the permanent block for your lost debit card. Please approve it in the assistant panel, and if you want I can also request a replacement card."
+  },
+  {
+    "tools": [
+      "get_debit_card"
+    ],
+    "approvals": [
+      [
+        "block_debit_card",
+        {
+          "reason": "lost",
+          "reissue": false
+        }
+      ]
+    ],
+    "reply": "Your card ending 7731 is ready to block permanently; please approve it in the assistant panel."
+  }
+]

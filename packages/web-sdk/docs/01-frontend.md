@@ -360,7 +360,7 @@ session.onStateConflict(({ expectedVersion, actualVersion }) => showBanner())
 
 The SDK acknowledges every action automatically (`ACTION_APPLIED`, or `ACTION_FAILED` if the handler throws or no handler is registered).
 
-Approvals (when the backend has side-effecting tools): show each request as a card **in the assistant panel**, below the assistant's message, with the `summary` and two buttons, **Approve** and **Reject**. The assistant tells users to "approve it in the assistant panel", so don't use a modal, toast or a separate page for it. If the assistant panel is closed when a request arrives, open it. After a click, disable both buttons and show "Approved" / "Rejected" on the card; the assistant then confirms in chat.
+Approvals (when the backend has side-effecting tools): show each request as a card **in the assistant panel**, below the assistant's message, with the `summary` and two buttons, **Approve** and **Reject**. The assistant tells users to "approve it in the assistant panel", so don't use a modal, toast or a separate page for it. If the assistant panel is closed when a request arrives, open it. After a click, disable both buttons and show "Approved" / "Rejected" on the card; the assistant then confirms in chat. Relay keeps these cards honest: a turn never ends without a written reply, a reply that asks the user to approve something that was never proposed is corrected in the same turn (the change is proposed, or the message is withdrawn — so the correction can appear as a second paragraph), and after a **Reject** the assistant only acknowledges it and cannot propose that change again in its reply.
 
 ```ts
 session.onApprovalRequested((e) => addApprovalCard(e.payload))     // payload.approval_id, summary, tool_name, arguments

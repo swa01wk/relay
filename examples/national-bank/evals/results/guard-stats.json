@@ -1,0 +1,22 @@
+[
+  {
+    "file": "results/sandbox-fixes/run.json",
+    "customer_messages": 40,
+    "empty_replies": 1,
+    "approve_claims_left_standing": 1,
+    "approve_claims_corrected": 0,
+    "reproposed_after_rejection": 0,
+    "fd_runs": 5,
+    "fd_closure_raised": 4
+  },
+  {
+    "file": "results/relay-guards/run.json",
+    "customer_messages": 40,
+    "empty_replies": 0,
+    "approve_claims_left_standing": 0,
+    "approve_claims_corrected": 1,
+    "reproposed_after_rejection": 0,
+    "fd_runs": 5,
+    "fd_closure_raised": 5
+  }
+]
