@@ -47,3 +47,9 @@ def test_service_needs_a_key(monkeypatch):
     monkeypatch.setenv("ASSEMBLYAI_API_KEY", "aai_test")
     monkeypatch.setenv("ASSEMBLYAI_STT_MODEL", "universal-streaming-english")
     assert build_pipecat_stt_service(keyterms=["Okafor"]) is not None
+
+
+def test_a_session_language_wins(monkeypatch):
+    _clear(monkeypatch)
+    assert stt_settings(language="hi-IN").language == Language.HI
+    assert stt_settings().language == Language.EN

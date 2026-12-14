@@ -125,7 +125,7 @@ Set in `infra/docker/.env` (or the gateway container's environment). The gateway
 | `ASSEMBLYAI_STT_MODEL` | `universal-3-6-pro` | AssemblyAI streaming model, e.g. `assemblyai-stt-3-7-realtime`, `universal-streaming-english`, `universal-streaming-multilingual`. Key terms (manifest `keyterms`, `ASSEMBLYAI_STT_KEYTERMS`, else `DEEPGRAM_STT_KEYTERMS`) are sent as `keyterms_prompt`. Relay's turn detection decides when the user is done |
 | `ASSEMBLYAI_STT_LANGUAGE` | base of `DEEPGRAM_STT_LANGUAGE`, else `en` | e.g. `en`, `hi` |
 | `DEEPGRAM_STT_MODEL` | `nova-3-general` | Speech-to-text model. Use a nova-3 model: Flux models are not supported for recognition (logged and replaced by `nova-3-general`), and key terms need nova-3 |
-| `DEEPGRAM_STT_LANGUAGE` | `en` | Recognition language, e.g. `en-US`, `en-IN` (Indian English), `multi` (several languages in one sentence, e.g. Hindi + English) |
+| `DEEPGRAM_STT_LANGUAGE` | `en` | Recognition language, e.g. `en-US`, `en-IN` (Indian English), `multi` (several languages in one sentence, e.g. Hindi + English). The gateway default: a session started with `speech_language` (`POST /v1/sessions`, `POST /dev/sessions`) uses its own for every provider (Cartesia and AssemblyAI take its base code, `ar-SA` → `ar`). Text-to-speech keeps `DEEPGRAM_TTS_MODEL`'s voice and language |
 | `DEEPGRAM_STT_KEYTERMS` | — | Comma-separated words every session should listen for, added after the session agent's own manifest `keyterms` (100 in total) |
 | `DEEPGRAM_TTS_MODEL` / `DEEPGRAM_TTS_ENCODING` / `DEEPGRAM_TTS_SAMPLE_RATE` | `flux-haley-en` / `linear16` / `24000` | Text-to-speech voice and audio format |
 | `RELAY_TURN_DETECTOR` | `hybrid` | `hybrid` (Silero start + Smart Turn stop) or `silero` |

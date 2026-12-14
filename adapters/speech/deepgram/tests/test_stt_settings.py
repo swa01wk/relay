@@ -40,3 +40,10 @@ def test_flux_falls_back_to_nova_3_and_older_models_skip_keyterms(monkeypatch):
     monkeypatch.setenv("DEEPGRAM_STT_MODEL", "nova-2-general")
     assert not stt_settings(keyterms=["Okafor"]).keyterm
     assert stt_keyterms(["a", "A"]) == ["a"]
+
+
+def test_a_session_language_wins_over_the_gateway_one(monkeypatch):
+    monkeypatch.setenv("DEEPGRAM_STT_LANGUAGE", "en-IN")
+    monkeypatch.setenv("DEEPGRAM_STT_MODEL", "nova-3-general")
+    assert stt_settings(language="ar-SA").language == "ar-SA"
+    assert stt_settings(language=None).language == "en-IN"

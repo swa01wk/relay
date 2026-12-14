@@ -24,10 +24,12 @@ def stt_model() -> str:
     return os.environ.get("CARTESIA_STT_MODEL", "").strip() or DEFAULT_MODEL
 
 
-def stt_language() -> str:
+def stt_language(session_language: str | None = None) -> str:
     """``CARTESIA_STT_LANGUAGE`` (ISO 639-1, e.g. ``en``, ``hi``). Falls back to the base language
     of ``DEEPGRAM_STT_LANGUAGE`` (``en-IN`` → ``en``) so switching providers keeps the language."""
-    lang = os.environ.get("CARTESIA_STT_LANGUAGE", "").strip()
+    lang = (session_language or "").strip() or os.environ.get("CARTESIA_STT_LANGUAGE", "").strip()
+    if lang.lower() == "multi":
+        lang = ""
     if not lang:
         lang = os.environ.get("DEEPGRAM_STT_LANGUAGE", "").strip()
         if lang.lower() == "multi":
@@ -54,7 +56,7 @@ def stt_keyterms(agent_keyterms: Iterable[str] = ()) -> list[str]:
     return out
 
 
-def stt_settings(*, keyterms: Iterable[str] = ()) -> CartesiaSTTService.Settings:
+def stt_settings(*, keyterms: Iterable[str] = (), language: str | None = None) -> CartesiaSTTService.Settings:
     model = stt_model()
     extra = {}
     terms = stt_keyterms(keyterms)
@@ -65,12 +67,14 @@ def stt_settings(*, keyterms: Iterable[str] = ()) -> CartesiaSTTService.Settings
             logger.info(
                 "speech key terms need a Cartesia ink-2 model; not sent for CARTESIA_STT_MODEL=%r", model
             )
-    return CartesiaSTTService.Settings(model=model, language=stt_language(), **extra)
+    return CartesiaSTTService.Settings(model=model, language=stt_language(language), **extra)
 
 
-def build_pipecat_stt_service(*, keyterms: Iterable[str] = ()) -> CartesiaSTTService | None:
+def build_pipecat_stt_service(
+    *, keyterms: Iterable[str] = (), language: str | None = None
+) -> CartesiaSTTService | None:
     """Live speech recognition for one voice session; ``None`` without ``CARTESIA_API_KEY``."""
     api_key = os.environ.get("CARTESIA_API_KEY", "").strip()
     if not api_key:
         return None
-    return CartesiaSTTService(api_key=api_key, settings=stt_settings(keyterms=keyterms))
+    return CartesiaSTTService(api_key=api_key, settings=stt_settings(keyterms=keyterms, language=language))

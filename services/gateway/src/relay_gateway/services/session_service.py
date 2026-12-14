@@ -53,6 +53,7 @@ class SessionService:
         ip: str | None = None,
         user_agent: str | None = None,
         user: dict[str, Any] | None = None,
+        speech_language: str | None = None,
     ) -> dict[str, Any]:
         """Start a session in the key's project. The project comes from the key, never the caller.
 
@@ -81,7 +82,9 @@ class SessionService:
         if self._key_alerts is not None:
             await self._key_alerts.key_used(principal, ip)
         client = _client_info(ip=ip, user_agent=user_agent, origin=origin, auth=principal.kind)
-        created = await self._create(project_id=project.id, agent_id=agent_id, end_user=end_user, client=client)
+        created = await self._create(
+            project_id=project.id, agent_id=agent_id, end_user=end_user, client=client, speech_language=speech_language
+        )
         self._project_agents.bind_session(created["session_id"], project.id, agent_id)
         return created
 
@@ -94,6 +97,7 @@ class SessionService:
         ip: str | None = None,
         user_agent: str | None = None,
         origin: str | None = None,
+        speech_language: str | None = None,
     ) -> dict[str, Any]:
         """Unauthenticated session for local development and tests (``RELAY_DEV_SESSIONS=1``).
 
@@ -104,7 +108,9 @@ class SessionService:
             raise Disabled("dev sessions are disabled; create sessions with POST /v1/sessions and an API key")
         end_user = _clean_end_user(user) if user is not None else None
         client = _client_info(ip=ip, user_agent=user_agent, origin=origin, auth="dev")
-        return await self._create(project_id=project_id, agent_id=agent_id, end_user=end_user, client=client)
+        return await self._create(
+            project_id=project_id, agent_id=agent_id, end_user=end_user, client=client, speech_language=speech_language
+        )
 
     async def _create(
         self,
@@ -113,10 +119,11 @@ class SessionService:
         agent_id: str,
         end_user: dict[str, Any] | None = None,
         client: dict[str, Any] | None = None,
+        speech_language: str | None = None,
     ) -> dict[str, Any]:
         """Mint a short-lived session token and emit SESSION_STARTED + SESSION_READY."""
         session, events = await self._manager.create_dev_session(
-            project_id=project_id, agent_id=agent_id, end_user=end_user, client=client
+            project_id=project_id, agent_id=agent_id, end_user=end_user, client=client, speech_language=speech_language
         )
         return {
             "session_id": session.session_id,
