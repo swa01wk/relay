@@ -36,7 +36,26 @@ With `RELAY_EXAMPLE_MORTGAGE=1` the mortgage example is the default agent for de
 
 ## Custom Python agents
 
-Only when an agent needs behaviour a prompt cannot express (deterministic routes, multi-step approval → commit → verify flows), write a Python `AgentAdapter` (usually wrapping `relay_runtime.ToolUsingAgent`) and register it in `services/gateway/src/relay_gateway/core/container.py` with `add_tool_agent(agent_id, build_agent=..., register_tools=..., tools_url_env=..., local_executor=...)`. The mortgage example (`examples/mortgage-servicing/agent/`) is the reference.
+Only when an agent needs behaviour a prompt cannot express (deterministic routes, multi-step approval → commit → verify flows, or an agent that already runs elsewhere and only needs Relay's voice and session layer), write a Python `AgentAdapter` (usually wrapping `relay_runtime.ToolUsingAgent`). The mortgage example (`examples/mortgage-servicing/agent/`) is the reference.
+
+**Agent plugins (preferred).** Ship the agent in its own package, outside this repository, and publish an entry point in the `relay.agents` group. The entry point is a callable that takes an `AgentPluginContext` (`model_router`, `end_user_for_session`) and returns a list of `AgentPlugin` values (`agent_id`, `agent`, and optionally `tool_registry`, `tool_executor`, `speech_keyterms`, `aclose`); all are exported by `relay_runtime`:
+
+```toml
+# the plugin package's pyproject.toml
+[project.entry-points."relay.agents"]
+my-agents = "my_package.relay_plugin:register"
+```
+
+```python
+from relay_runtime import AgentPlugin, AgentPluginContext
+
+def register(context: AgentPluginContext) -> list[AgentPlugin]:
+    return [AgentPlugin(agent_id="my-agent", agent=MyAgent(context.model_router))]
+```
+
+Install the package in the gateway image and name the entry point in `RELAY_AGENT_PLUGINS` (comma-separated); installing a package alone never runs its code. Plugins load at startup before the manifests. A plugin that fails to import, raises, returns anything other than `AgentPlugin` values or reuses an `agent_id` is skipped and logged (`agent plugin skipped: <name>: <reason>`); a good one logs `agent <id> loaded from plugin <name>`. A plugin may return an empty list when its own configuration is missing. Like manifests in `agents/`, plugin agents serve dev sessions only (`RELAY_DEV_SESSIONS=1`): sessions started with a project key never use them. Side-effecting tools a plugin registers still run only after a person approves them.
+
+**In code.** `add_tool_agent(agent_id, build_agent=..., register_tools=..., tools_url_env=..., local_executor=...)` in `services/gateway/src/relay_gateway/core/container.py` still works for agents kept in this repository.
 
 `ToolUsingAgent` keeps replies honest, for every agent built on it: a turn that ran tools but wrote no text gets one more model call (tools off) for a reply; a reply that tells the user to approve a change, when nothing was proposed in that turn and no approval is pending (`HITLManager.has_pending`, passed to the agent as `has_pending_approval` by `run_streaming_turn` / `run_text_turn`), gets one corrective round where the model proposes the change or withdraws the claim; and on the turn that reports a rejection (`[Action rejected]…`) the change tools are not offered, so a rejected change cannot be proposed again. Each guard fires at most once per turn and does not count against `max_rounds`. A custom agent that calls `run_streaming_turn` itself should pass `has_pending_approval`.
 
@@ -59,6 +78,7 @@ Set in `infra/docker/.env` (or the gateway container's environment). The gateway
 | `RELAY_END_TURN_AFTER_DISPLAY` | — (off) | `1` ends a turn after `present_ui` / `fill_form` / screen actions that worked when the model already wrote its reply next to them, saving one model call per display turn |
 | **Agents and tools** | | |
 | `RELAY_AGENTS_DIR` | `agents` (`/app/agents` in Docker) | Folder of agent manifests (`*.yaml`) |
+| `RELAY_AGENT_PLUGINS` | — (none) | Comma-separated `relay.agents` entry point names to load as custom Python agents (see "Custom Python agents"). Only named plugins load |
 | `RELAY_<NAME>_TOOLS_URL` | — | Tools service URLs referenced by manifests as `${VAR}` (e.g. `RELAY_CRM_TOOLS_URL`) |
 | `RELAY_EXAMPLE_MORTGAGE` | — (off) | `1` makes the mortgage example the default agent for dev sessions (demos and tests; needs the example packages installed). Off: the default is a plain assistant with no tools |
 | `RELAY_MORTGAGE_TOOLS_URL` | in-process | With the example on: its tools service URL |
