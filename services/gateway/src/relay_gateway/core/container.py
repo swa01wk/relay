@@ -7,8 +7,9 @@ Controllers import the services (and nothing lower) from here. Everything enviro
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 
 from relay_adapter_models_openai import OpenAIProvider
@@ -25,6 +26,7 @@ from relay_adapter_speech_deepgram import build_text_to_speech_provider
 from pipecat.transports.smallwebrtc.connection import IceServer
 from relay_runtime.event_redaction import modes_from_env, redactor
 from relay_runtime import (
+    AgentPluginContext,
     AgentRuntime,
     LocalSessionLock,
     MemoryEventStore,
@@ -77,6 +79,7 @@ from relay_gateway.repositories.project_secret_repository import (
 from relay_gateway.repositories.session_repository import SessionRepository
 from relay_gateway.services.account_email_service import AccountEmailService
 from relay_gateway.services.admin_service import AdminService
+from relay_gateway.services.agent_plugin_service import load_agent_plugins, plugin_names_from_env
 from relay_gateway.services.agent_service import load_agent_manifests
 from relay_gateway.services.auth_service import AuthService
 from relay_gateway.services.device_login_service import DeviceLoginService
@@ -153,6 +156,8 @@ session_lock = _build_session_lock()
 
 extra_agent_runtimes: dict[str, AgentRuntime] = {}
 extra_tool_delegates: list[ToolExecutor] = []
+# Shutdown hooks of agents loaded from plugins (RELAY_AGENT_PLUGINS; services/agent_plugin_service.py).
+plugin_closers: list[Callable[[], Awaitable[None]]] = []
 
 
 def add_tool_agent(
@@ -192,7 +197,8 @@ def add_tool_agent(
 
 
 # Most agents are declarative: ``$RELAY_AGENTS_DIR/*.yaml`` manifests loaded at startup (see
-# services/agent_service.py). ``add_tool_agent`` is for agents that need custom Python.
+# services/agent_service.py). Agents that need custom Python come from installed packages named in
+# ``RELAY_AGENT_PLUGINS`` (services/agent_plugin_service.py); ``add_tool_agent`` wires one in code.
 AGENTS_DIR = Path(os.environ.get("RELAY_AGENTS_DIR", "agents"))
 
 
@@ -357,6 +363,14 @@ async def startup() -> None:
         await event_store.connect()
     if database is not None:
         await database.pool()  # creates the identity tables on first start
+    # Plugins first, so a manifest cannot take a plugin agent's id.
+    load_agent_plugins(
+        plugin_names_from_env(),
+        context=AgentPluginContext(model_router=model_router, end_user_for_session=session_repository.end_user),
+        runtimes=extra_agent_runtimes,
+        closers=plugin_closers,
+        timeout_seconds=float(os.environ.get("RELAY_TOOL_TIMEOUT_SECONDS", "30")),
+    )
     await load_agent_manifests(
         AGENTS_DIR,
         model_router=model_router,
@@ -387,6 +401,11 @@ async def shutdown() -> None:
         await asyncio.to_thread(trace_bridge.shutdown)  # flush pending spans
     await model_provider.aclose()
     await project_agent_service.aclose()
+    for close_plugin in plugin_closers:
+        try:
+            await close_plugin()
+        except Exception:  # one plugin's cleanup must not stop the rest of shutdown
+            logging.getLogger(__name__).exception("agent plugin shutdown failed")
     for delegate in (tool_delegate, *extra_tool_delegates):
         if isinstance(delegate, HttpToolExecutor):
             await delegate.aclose()
