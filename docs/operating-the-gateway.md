@@ -53,6 +53,8 @@ def register(context: AgentPluginContext) -> list[AgentPlugin]:
     return [AgentPlugin(agent_id="my-agent", agent=MyAgent(context.model_router))]
 ```
 
+On each turn the agent's `stream_turn` / `on_turn` context includes `user_text`, `turn_id`, `state`, `request_action`, `request_hitl_approval`, `record_stage_metric` and `input_mode`: `"text"` for a typed message, `"voice"` when `user_text` is a speech-to-text transcript (useful to treat spoken digits, emails or names with more care).
+
 Install the package in the gateway image and name the entry point in `RELAY_AGENT_PLUGINS` (comma-separated); installing a package alone never runs its code. Plugins load at startup before the manifests. A plugin that fails to import, raises, returns anything other than `AgentPlugin` values or reuses an `agent_id` is skipped and logged (`agent plugin skipped: <name>: <reason>`); a good one logs `agent <id> loaded from plugin <name>`. A plugin may return an empty list when its own configuration is missing. Like manifests in `agents/`, plugin agents serve dev sessions only (`RELAY_DEV_SESSIONS=1`): sessions started with a project key never use them. Side-effecting tools a plugin registers still run only after a person approves them.
 
 **In code.** `add_tool_agent(agent_id, build_agent=..., register_tools=..., tools_url_env=..., local_executor=...)` in `services/gateway/src/relay_gateway/core/container.py` still works for agents kept in this repository.

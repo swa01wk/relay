@@ -1781,6 +1781,7 @@ class SessionManager:
                 base_metadata=lambda source="agent_runtime": next_meta(source=source),
                 publish=publish_turn,
                 include_user_transcript=False,
+                input_mode="voice",
                 on_token=on_token if use_tts else None,
                 cancel=cancel,
                 on_metric=on_metric,
