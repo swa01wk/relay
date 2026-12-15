@@ -135,6 +135,8 @@ class SessionRecord:
     ended: bool = False
     # Who the app says this session is for ({"id", "attributes"?}); None when not given.
     end_user: dict[str, Any] | None = None
+    # Speech-recognition language for this session's voice (e.g. ``ar-SA``); None = the gateway's.
+    speech_language: str | None = None
     # Where the session came from (ip, user agent, origin, key kind); operator views only.
     client: dict[str, Any] | None = None
     turn_manager: TurnManager = field(default_factory=TurnManager)
@@ -227,6 +229,11 @@ class SessionManager:
             if resolved is not None:
                 return resolved
         return self.agent_runtimes.get(session.agent_id, self.agent_runtime)
+
+    def speech_language_for(self, session_id: str) -> str | None:
+        """The speech-recognition language the session was started with, or None (gateway default)."""
+        session = self._sessions.get(session_id)
+        return session.speech_language if session is not None else None
 
     def speech_keyterms_for(self, session_id: str) -> tuple[str, ...]:
         """Key terms speech recognition should listen for in this session (its agent's)."""
@@ -1850,6 +1857,7 @@ class SessionManager:
         agent_id: str,
         end_user: dict[str, Any] | None = None,
         client: dict[str, Any] | None = None,
+        speech_language: str | None = None,
     ) -> tuple[SessionRecord, list[RelayEvent]]:
         session_id = str(uuid4())
         trace_id = self.trace_manager.new_trace_id()
@@ -1865,6 +1873,7 @@ class SessionManager:
             playback_tracker=PlaybackTracker(session_id=session_id),
             end_user=dict(end_user) if end_user else None,
             client=dict(client) if client else None,
+            speech_language=speech_language or None,
         )
         self._attach_playback_handlers(session)
         if self.session_lock is not None:

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from fastapi import APIRouter, Header, Request
 from pydantic import BaseModel, Field
 
@@ -19,15 +21,27 @@ class EndUser(BaseModel):
     )
 
 
+# A BCP 47 language tag for speech recognition, e.g. "en", "en-IN", "ar", "ar-SA", "multi".
+def _speech_language() -> Any:
+    return Field(
+        default=None,
+        pattern=r"^(multi|[a-z]{2,3}(-[A-Za-z0-9]{2,8})?)$",
+        max_length=16,
+        description="Speech-recognition language for this session's voice; default: the gateway's",
+    )
+
+
 class SessionCreateRequest(BaseModel):
     agent_id: str = Field(min_length=1)
     user: EndUser | None = Field(default=None, description="Secret keys only: which of your users this is for")
+    speech_language: str | None = _speech_language()
 
 
 class DevSessionCreateRequest(BaseModel):
     project_id: str = Field(min_length=1)
     agent_id: str = Field(min_length=1)
     user: EndUser | None = Field(default=None, description="Optional end user, sent to tools as X-Relay-User")
+    speech_language: str | None = _speech_language()
 
 
 class SessionCreateResponse(BaseModel):
@@ -56,6 +70,7 @@ async def create_session(
         ip=ip,
         user_agent=user_agent,
         user=body.user.model_dump(exclude_defaults=True) if body.user else None,
+        speech_language=body.speech_language,
     )
     return SessionCreateResponse(**created)
 
@@ -75,6 +90,7 @@ async def create_dev_session(
         ip=client_ip(request),
         user_agent=user_agent,
         origin=origin,
+        speech_language=body.speech_language,
     )
     return SessionCreateResponse(**created)
 
