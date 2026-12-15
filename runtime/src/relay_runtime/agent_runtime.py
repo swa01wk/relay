@@ -73,6 +73,7 @@ class AgentRuntime:
         action_router: ActionRouter | None = None,
         emit_agent_event: AgentEventFn | None = None,
         has_pending_approval: Callable[[], bool] | None = None,
+        input_mode: str = "text",
     ) -> str:
         context.append_user(user_text)
         if include_user_transcript:
@@ -215,6 +216,8 @@ class AgentRuntime:
         agent_context: dict[str, Any] = {
             "messages": context.as_chat_messages(),
             "user_text": user_text,
+            # "text" (typed) or "voice" (spoken: user_text is a speech-to-text transcript).
+            "input_mode": input_mode,
             "session_id": session_id,
             "turn_id": turn_id,
             "state": context.state_summary_for_agent(),
