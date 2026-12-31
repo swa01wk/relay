@@ -3,7 +3,7 @@
 Overview (totals and dithered charts), sessions (search, filters, pagination), one session in
 full (who and where, step-by-step data flow) and the approvals audit. No external scripts or
 styles. Everything is rendered with ``textContent`` — conversation text, tool data and client
-details (IP, user agent, origin) are never inserted as HTML.
+details (IP, location, user agent, origin) are never inserted as HTML.
 """
 
 INSPECTOR_HTML = r"""<!doctype html>
@@ -249,6 +249,8 @@ INSPECTOR_HTML = r"""<!doctype html>
         card("UI actions", barList(b.ui_actions, { color: "--c4" })),
         card("Top users", barList(b.top_users, { color: "--c3", value: (u) => u.sessions, label: (u) => `${u.sessions} · ${compact(u.tokens)} tok`, onClick: (i) => { S.q = i.name; S.offset = 0; go("sessions"); } })),
         card("Top IP addresses", barList(b.top_ips, { color: "--c2", onClick: (i) => { S.q = i.name; S.offset = 0; go("sessions"); } })),
+        card("Countries (approximate)", barList(b.countries), Object.assign(el("a", "IP geolocation by DB-IP", "muted"), { href: "https://db-ip.com", target: "_blank", rel: "noreferrer" })),
+        card("Regions", barList(b.regions, { color: "--c4" })),
         card("Origins (calling site)", barList(b.origins)),
         card("Devices", barList(b.devices, { color: "--c4" })),
         card("Key type", barList(b.auth, { color: "--c1" })), card("Error codes", barList(b.errors, { color: "--bad" }))));
@@ -257,7 +259,7 @@ INSPECTOR_HTML = r"""<!doctype html>
   // ---- sessions ----------------------------------------------------------------------------
   async function showSessions() {
     const d = await api("/sessions?" + qs({ limit: S.size, offset: S.offset, range: S.range === "1h" || S.range === "24h" ? "30d" : S.range, q: S.q, agent: S.agent, state: S.state }));
-    const q = el("input"); q.placeholder = "Search session, user, IP, origin…"; q.value = S.q; q.style.minWidth = "280px";
+    const q = el("input"); q.placeholder = "Search session, user, IP, location, origin…"; q.value = S.q; q.style.minWidth = "280px";
     q.onkeydown = (e) => { if (e.key === "Enter") { S.q = q.value.trim(); S.offset = 0; render(); } };
     const agent = el("select"); [["", "All agents"], ...d.agents.map((a) => [a, a])].forEach(([v, l]) => { const o = el("option", l); o.value = v; if (v === S.agent) o.selected = true; agent.append(o); });
     agent.onchange = () => { S.agent = agent.value; S.offset = 0; render(); };
@@ -265,14 +267,14 @@ INSPECTOR_HTML = r"""<!doctype html>
     state.onchange = () => { S.state = state.value; S.offset = 0; render(); };
     const clear = el("button", "Clear"); clear.onclick = () => { S.q = S.agent = S.state = ""; S.offset = 0; render(); };
     const rows = d.sessions.map((s) => row([
-      when(s.started_at), span(short(s.session_id), "mono"), s.agent_id, s.end_user_id, span((s.client || {}).ip || "—", "mono"), s.device, (s.client || {}).origin,
+      when(s.started_at), span(short(s.session_id), "mono"), s.agent_id, s.end_user_id, span((s.client || {}).ip || "—", "mono"), s.location, s.device, (s.client || {}).origin,
       N(s.turns), N(compact(s.total_tokens)), N(usd(s.cost_usd)), N(s.tool_calls), N(s.ui_actions), N(s.errors ? span(s.errors, "bad") : 0), N(dur(s.duration_s)),
       s.live ? span("live", "ok") : s.ended ? "ended" : span("inactive", "muted"),
     ], () => go("session/" + s.session_id)));
     main.replaceChildren(
       d.truncated ? el("p", "Only the newest events are read; older sessions in this period may be missing.", "note") : el("span"),
       kids(el("div", null, "toolbar"), q, agent, state, clear),
-      d.total ? table(["Started", "Session", "Agent", "User", "IP", "Device", "Origin", ["Turns"], ["Tokens"], ["Cost"], ["Tools"], ["UI"], ["Errors"], ["Duration"], "State"], rows) : el("p", "No sessions match.", "muted"),
+      d.total ? table(["Started", "Session", "Agent", "User", "IP", "Location", "Device", "Origin", ["Turns"], ["Tokens"], ["Cost"], ["Tools"], ["UI"], ["Errors"], ["Duration"], "State"], rows) : el("p", "No sessions match.", "muted"),
       pager({ total: d.total, offset: S.offset, limit: S.size, onOffset: (o) => { S.offset = o; render(); }, onSize: (n) => { S.size = n; S.offset = 0; render(); } }));
   }
 
@@ -284,7 +286,7 @@ INSPECTOR_HTML = r"""<!doctype html>
     const dl = (pairs) => { const d = el("dl", null, "kv"); pairs.forEach(([k, v]) => { if (v == null || v === "") return; d.append(el("dt", k), el("dd", v)); }); return d; };
     const who = card("Who & where",
       dl([["End user", user.id || "not identified (browser-started session)"], ...Object.entries(user.attributes || {}).map(([k, v]) => ["  " + k, v]),
-        ["IP address", c.ip], ["Device", s.device], ["User agent", c.user_agent], ["Origin", c.origin], ["Started with", { secret_key: "secret key (server)", publishable_key: "publishable key (browser)", dev: "dev session" }[c.auth] || c.auth]]));
+        ["IP address", c.ip], ["Location", s.location ? s.location + " (approximate)" : null], ["App server", c.server_ip], ["Device", s.device], ["User agent", c.user_agent], ["Origin", c.origin], ["Started with", { secret_key: "secret key (server)", publishable_key: "publishable key (browser)", dev: "dev session" }[c.auth] || c.auth]]));
     const ids = card("Session",
       dl([["Session id", id], ["Project", s.project_id], ["Agent", s.agent_id], ["Trace", t.trace_id], ["Started", when(s.started_at)], ["Last event", when(s.last_event_at)], ["Duration", dur(s.duration_s)], ["State", s.live ? "live" : s.ended ? "ended" : "inactive"], ["Models", (s.models || []).join(", ")]]));
     const stat = (label, value) => kids(el("div", null, "card kpi"), el("b", value), el("span", label));

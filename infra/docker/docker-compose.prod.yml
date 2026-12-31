@@ -225,6 +225,8 @@ services:
         ipv4_address: 172.31.240.10
     volumes:
       - ../../agents:/app/agents:ro
+      # Optional location database for /admin (RELAY_GEOIP_DB in .env.prod).
+      - ./geoip:/app/geoip:ro
     depends_on:
       redis:
         condition: service_healthy

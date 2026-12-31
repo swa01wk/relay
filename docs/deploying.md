@@ -59,6 +59,21 @@ The rest of the gateway's settings (database, Redis, tools URLs, `RELAY_PUBLIC_U
 are fixed in `docker-compose.prod.yml`. All gateway variables are described in
 [operating-the-gateway.md](operating-the-gateway.md).
 
+## Visitor location in /admin (optional)
+
+The dashboard can show the country, region and city behind each session. It reads them from a
+database file on your server. Download the free [DB-IP City Lite](https://db-ip.com/db/download/ip-to-city-lite)
+`.mmdb` (CC BY 4.0: credit db-ip.com where you show the data), then:
+
+```bash
+gunzip -c dbip-city-lite-*.mmdb.gz > infra/docker/geoip/dbip-city-lite.mmdb
+# in infra/docker/.env.prod:  RELAY_GEOIP_DB=/app/geoip/dbip-city-lite.mmdb
+infra/docker/prod.sh up -d --build
+```
+
+Locations are approximate (often the provider's city, not the visitor's), and a VPN shows the VPN's.
+Download a newer file from time to time. Only sessions started afterwards get a location.
+
 ## 3. Start
 
 ```bash

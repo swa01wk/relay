@@ -59,6 +59,7 @@ from relay_gateway.repositories.email_token_repository import (
 )
 from relay_gateway.repositories.event_repository import EventRepository
 from relay_gateway.integrations.email import email_sender_from_env
+from relay_gateway.integrations.geoip import geoip_from_env
 from relay_gateway.repositories.rate_limit_repository import (
     MemoryRateLimitRepository,
     RateLimitRepository,
@@ -317,6 +318,7 @@ session_service = SessionService(
     project_agent_service,
     rate_limit_service,
     key_alert_service,
+    geoip=geoip_from_env(),
 )
 stream_service = StreamService(session_manager, session_repository)
 realtime_service = RealtimeService(session_manager, IceConfig.from_env())

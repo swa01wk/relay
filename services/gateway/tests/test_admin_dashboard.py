@@ -4,6 +4,8 @@ import pytest
 from starlette.testclient import TestClient
 
 from relay_gateway.app import create_app
+from relay_gateway.core.container import session_service
+from relay_gateway.integrations.geoip import GeoIP
 
 AUTH = {"Authorization": "Bearer adm1n"}
 
@@ -56,3 +58,33 @@ def test_overview_counts_the_session_and_validates_range(client):
 def test_audit_is_paged(client):
     page = client.get("/admin/audit?limit=5&offset=0", headers=AUTH).json()
     assert page["entries"] == [] and page["has_more"] is False
+
+
+def test_app_server_names_its_visitor_and_location_is_recorded(client, monkeypatch):
+    class Reader:
+        def get(self, ip):
+            return {"country": {"names": {"en": "India"}}, "subdivisions": [{"names": {"en": "Karnataka"}}],
+                    "city": {"names": {"en": "Bengaluru"}}}
+
+    monkeypatch.setattr(session_service, "_geoip", GeoIP(Reader()))
+    created = client.post("/dev/sessions", json={
+        "project_id": "p", "agent_id": "sales-crm",
+        "client": {"ip": "8.8.8.8", "user_agent": "Mozilla/5.0 (Windows) Firefox/1", "origin": "https://bank.example"},
+    })
+    assert created.status_code == 200
+    session = client.get(f"/admin/sessions/{created.json()['session_id']}", headers=AUTH).json()["session"]
+    assert session["client"]["ip"] == "8.8.8.8"
+    assert session["client"]["server_ip"] == "testclient"
+    assert session["client"]["origin"] == "https://bank.example"
+    assert session["location"] == "Bengaluru, Karnataka, India"
+    assert session["device"] == "Firefox on Windows"
+
+
+def test_location_is_only_looked_up_for_public_addresses():
+    class Reader:
+        def get(self, ip):
+            return {"country": {"names": {"en": "India"}}}
+
+    assert GeoIP(Reader()).lookup("172.31.240.138") == {}
+    assert GeoIP(Reader()).lookup("not-an-ip") == {}
+    assert GeoIP(Reader()).lookup("8.8.8.8") == {"country": "India"}

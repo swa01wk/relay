@@ -4,10 +4,12 @@ from __future__ import annotations
 
 from typing import Any
 
+import ipaddress
 import json
 import os
 
 from relay_gateway.core.errors import BadRequest, Disabled, Forbidden, NotFound, Unauthorized
+from relay_gateway.integrations.geoip import GeoIP
 from relay_gateway.models import PUBLISHABLE_KEY, SECRET_KEY
 from relay_gateway.services.auth_service import Principal
 from relay_gateway.services.key_alert_service import KeyAlertService
@@ -35,6 +37,7 @@ class SessionService:
         project_agents: ProjectAgentService,
         limits: RateLimitService,
         key_alerts: KeyAlertService | None = None,
+        geoip: GeoIP | None = None,
     ) -> None:
         self._manager = manager
         self._sessions = sessions
@@ -43,6 +46,7 @@ class SessionService:
         self._project_agents = project_agents
         self._limits = limits
         self._key_alerts = key_alerts
+        self._geoip = geoip or GeoIP()
 
     async def create_for_key(
         self,
@@ -53,6 +57,7 @@ class SessionService:
         ip: str | None = None,
         user_agent: str | None = None,
         user: dict[str, Any] | None = None,
+        end_client: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Start a session in the key's project. The project comes from the key, never the caller.
 
@@ -61,6 +66,8 @@ class SessionService:
         """
         if user is not None and principal.kind != SECRET_KEY:
             raise Forbidden("only a secret key (from your server) can say which user a session is for")
+        if end_client is not None and principal.kind != SECRET_KEY:
+            raise Forbidden("only a secret key (from your server) can say which visitor a session is for")
         end_user = _clean_end_user(user) if user is not None else None
         await self._limits.take(SESSIONS_PER_KEY, principal.key_id)
         if end_user:
@@ -80,7 +87,7 @@ class SessionService:
         await self._project_agents.runtime_for(project.id, agent_id)
         if self._key_alerts is not None:
             await self._key_alerts.key_used(principal, ip)
-        client = _client_info(ip=ip, user_agent=user_agent, origin=origin, auth=principal.kind)
+        client = self._client_info(ip=ip, user_agent=user_agent, origin=origin, auth=principal.kind, end_client=end_client)
         created = await self._create(project_id=project.id, agent_id=agent_id, end_user=end_user, client=client)
         self._project_agents.bind_session(created["session_id"], project.id, agent_id)
         return created
@@ -94,6 +101,7 @@ class SessionService:
         ip: str | None = None,
         user_agent: str | None = None,
         origin: str | None = None,
+        end_client: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Unauthenticated session for local development and tests (``RELAY_DEV_SESSIONS=1``).
 
@@ -103,7 +111,7 @@ class SessionService:
         if os.environ.get("RELAY_DEV_SESSIONS", "").lower() not in ("1", "true", "yes"):
             raise Disabled("dev sessions are disabled; create sessions with POST /v1/sessions and an API key")
         end_user = _clean_end_user(user) if user is not None else None
-        client = _client_info(ip=ip, user_agent=user_agent, origin=origin, auth="dev")
+        client = self._client_info(ip=ip, user_agent=user_agent, origin=origin, auth="dev", end_client=end_client)
         return await self._create(project_id=project_id, agent_id=agent_id, end_user=end_user, client=client)
 
     async def _create(
@@ -125,6 +133,31 @@ class SessionService:
             "token_expires_at": session.token_expires_at.isoformat(),
             "events": [e.model_dump(mode="json") for e in events],
         }
+
+    def _client_info(
+        self,
+        *,
+        ip: str | None,
+        user_agent: str | None,
+        origin: str | None,
+        auth: str,
+        end_client: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Who connected, for the operator's views. Client-supplied text is length-capped.
+
+        When an app's server names its visitor (``end_client``), those details replace the
+        server's own, and its address is kept as ``server_ip``. They are only recorded: rate
+        limits and key alerts always use the address the gateway saw."""
+        info: dict[str, Any] = {"ip": ip, "user_agent": user_agent, "origin": origin, "auth": auth}
+        if end_client:
+            info.update(
+                ip=_valid_ip(end_client.get("ip")),
+                user_agent=end_client.get("user_agent"),
+                origin=end_client.get("origin"),
+                server_ip=ip,
+            )
+        info.update(self._geoip.lookup(info["ip"]))
+        return {k: (v[:300] if isinstance(v, str) else v) for k, v in info.items() if v}
 
     def require_token(self, session_id: str, token: str | None, *, detail: str = "invalid or expired dev token") -> None:
         if not self._sessions.token_is_valid(session_id, token):
@@ -148,10 +181,11 @@ class SessionService:
         return build_session_timeline(await self._events.for_session(session_id))
 
 
-def _client_info(*, ip: str | None, user_agent: str | None, origin: str | None, auth: str) -> dict[str, Any]:
-    """Who connected, for the operator's views. Client-supplied text is length-capped."""
-    info = {"ip": ip, "user_agent": user_agent, "origin": origin, "auth": auth}
-    return {k: (v[:300] if isinstance(v, str) else v) for k, v in info.items() if v}
+def _valid_ip(value: Any) -> str | None:
+    try:
+        return str(ipaddress.ip_address(str(value).strip()))
+    except ValueError:
+        return None
 
 
 _MAX_ATTRIBUTES = 20
