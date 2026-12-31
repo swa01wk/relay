@@ -18,6 +18,8 @@ browser ──POST /api/assistant/session──▶ example app's server ──PO
    gives the visitor a random id (`sandbox_<32 hex>`) in an HttpOnly cookie that lasts 2 hours.
 2. It starts the Relay session itself, for `user = { id: "sandbox_…" }`, and hands the browser only
    the session id and token. The browser can never pick the user id.
+   It also passes on the visitor's address, browser and origin (`client`), so the admin dashboard
+   shows the visitor and not the app's server.
 3. Relay sends that user to the tools service on every call (`X-Relay-User`, covered by the v2
    signature). The tools service keeps one dataset per sandbox id:
    - CRM: one SQLite file per sandbox in `CRM_SANDBOX_DIR`, copied from the seed on first use.

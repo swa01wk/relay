@@ -100,6 +100,17 @@ def test_only_the_apps_server_can_say_who_the_user_is(client, tenant_world):
         assert _session(client, business["secret"], bad).status_code in (400, 422), bad
 
 
+def test_only_a_secret_key_can_name_the_visitor(client, tenant_world):
+    business = _business(client, "ops@visitor.test")
+
+    def start(key):
+        return client.post("/v1/sessions", headers={"Authorization": f"Bearer {key}"},
+                           json={"agent_id": "meetings", "client": {"ip": "8.8.8.8"}})
+
+    assert start(business["publishable"]).status_code == 403
+    assert start(business["secret"]).status_code == 200
+
+
 def test_sessions_per_end_user_are_limited(client, tenant_world):
     business = _business(client, "ops@peruser.test")
     statuses = [_session(client, business["secret"], {"id": "u_busy"}).status_code for _ in range(31)]

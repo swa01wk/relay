@@ -21,6 +21,14 @@ class EndUser(BaseModel):
     )
 
 
+class EndClient(BaseModel):
+    """The visitor behind a session your server starts, for the operator's dashboard."""
+
+    ip: str | None = Field(default=None, max_length=64)
+    user_agent: str | None = Field(default=None, max_length=1000)
+    origin: str | None = Field(default=None, max_length=300)
+
+
 # A BCP 47 language tag for speech recognition, e.g. "en", "en-IN", "ar", "ar-SA", "multi".
 def _speech_language() -> Any:
     return Field(
@@ -34,6 +42,7 @@ def _speech_language() -> Any:
 class SessionCreateRequest(BaseModel):
     agent_id: str = Field(min_length=1)
     user: EndUser | None = Field(default=None, description="Secret keys only: which of your users this is for")
+    client: EndClient | None = Field(default=None, description="Secret keys only: the visitor's address and browser")
     speech_language: str | None = _speech_language()
 
 
@@ -41,6 +50,7 @@ class DevSessionCreateRequest(BaseModel):
     project_id: str = Field(min_length=1)
     agent_id: str = Field(min_length=1)
     user: EndUser | None = Field(default=None, description="Optional end user, sent to tools as X-Relay-User")
+    client: EndClient | None = Field(default=None, description="The visitor's address and browser")
     speech_language: str | None = _speech_language()
 
 
@@ -70,6 +80,7 @@ async def create_session(
         ip=ip,
         user_agent=user_agent,
         user=body.user.model_dump(exclude_defaults=True) if body.user else None,
+        end_client=body.client.model_dump(exclude_none=True) if body.client else None,
         speech_language=body.speech_language,
     )
     return SessionCreateResponse(**created)
@@ -90,6 +101,7 @@ async def create_dev_session(
         ip=client_ip(request),
         user_agent=user_agent,
         origin=origin,
+        end_client=body.client.model_dump(exclude_none=True) if body.client else None,
         speech_language=body.speech_language,
     )
     return SessionCreateResponse(**created)

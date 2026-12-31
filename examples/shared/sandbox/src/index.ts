@@ -112,16 +112,23 @@ export function createSandbox(config: SandboxConfig): Sandbox {
       const existing = sandboxIdFrom(request.headers.get("cookie"))
       const id = existing ?? newSandboxId()
       const user = { id }
+      // The gateway only sees this server, so pass on who is visiting (for the admin dashboard).
+      const address = clientAddress(request)
+      const client = {
+        ip: address === "local" ? undefined : address.slice(0, 64),
+        user_agent: request.headers.get("user-agent")?.slice(0, 1000),
+        origin: request.headers.get("origin")?.slice(0, 300),
+      }
       const response = config.secretKey
         ? await doFetch(`${gateway}/v1/sessions`, {
             method: "POST",
             headers: { "content-type": "application/json", authorization: `Bearer ${config.secretKey}` },
-            body: JSON.stringify({ agent_id: config.agentId, user }),
+            body: JSON.stringify({ agent_id: config.agentId, user, client }),
           })
         : await doFetch(`${gateway}/dev/sessions`, {
             method: "POST",
             headers: { "content-type": "application/json" },
-            body: JSON.stringify({ project_id: config.projectId, agent_id: config.agentId, user }),
+            body: JSON.stringify({ project_id: config.projectId, agent_id: config.agentId, user, client }),
           })
       if (!response.ok) {
         return json({ error: `The Relay gateway returned ${response.status}` }, 502)

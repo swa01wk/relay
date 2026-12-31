@@ -24,7 +24,7 @@ test("a new visitor gets a sandbox cookie and a session started for that sandbox
   assert.match(id, /^sandbox_[0-9a-f]{32}$/)
   assert.match(res.headers.get("set-cookie")!, /HttpOnly; Max-Age=7200; SameSite=Lax/)
   assert.equal(calls[0].url, "http://gw/dev/sessions")
-  assert.deepEqual(JSON.parse(String(calls[0].init.body)), { project_id: "proj", agent_id: "crm", user: { id } })
+  assert.deepEqual(JSON.parse(String(calls[0].init.body)), { project_id: "proj", agent_id: "crm", user: { id }, client: {} })
 })
 
 test("a returning visitor keeps their sandbox; a secret key uses /v1/sessions", async () => {
@@ -37,7 +37,7 @@ test("a returning visitor keeps their sandbox; a secret key uses /v1/sessions", 
   assert.equal(res.headers.get("set-cookie"), null)
   assert.equal(calls[0].url, "http://gw/v1/sessions")
   assert.equal((calls[0].init.headers as Record<string, string>).authorization, "Bearer rsk_x")
-  assert.deepEqual(JSON.parse(String(calls[0].init.body)), { agent_id: "crm", user: { id } })
+  assert.deepEqual(JSON.parse(String(calls[0].init.body)), { agent_id: "crm", user: { id }, client: {} })
 })
 
 test("over HTTPS the cookie works inside a cross-site iframe", async () => {

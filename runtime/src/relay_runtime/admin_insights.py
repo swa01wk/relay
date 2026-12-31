@@ -116,6 +116,7 @@ def session_rows(events: list[RelayEvent]) -> list[dict[str, Any]]:
         row["last_event_at"] = row["last_event_at"].isoformat()
         row["agent_id"] = row["agent_id"] or None
         row["device"] = describe_user_agent((row["client"] or {}).get("user_agent"))
+        row["location"] = describe_location(row["client"])
     return out
 
 
@@ -146,7 +147,7 @@ def filter_rows(
     state: str | None = None,
     live: set[str] | None = None,
 ) -> list[dict[str, Any]]:
-    """Search (session id, user, IP, origin, agent) and filter by agent / state (live, ended, errors)."""
+    """Search (session id, user, IP, location, origin, agent) and filter by agent / state (live, ended, errors)."""
     needle = (q or "").strip().lower()
     out = []
     for row in rows:
@@ -154,7 +155,7 @@ def filter_rows(
         if needle:
             hay = " ".join(
                 str(v or "")
-                for v in (row["session_id"], row["agent_id"], row["end_user_id"], client.get("ip"), client.get("origin"))
+                for v in (row["session_id"], row["agent_id"], row["end_user_id"], client.get("ip"), client.get("origin"), row.get("location"))
             ).lower()
             if needle not in hay:
                 continue
@@ -172,6 +173,12 @@ def filter_rows(
 
 def paginate(items: list[Any], *, limit: int, offset: int) -> list[Any]:
     return items[offset : offset + limit]
+
+
+def describe_location(client: dict[str, Any] | None) -> str | None:
+    """``Bengaluru, Karnataka, India`` from the location recorded at session start."""
+    parts = [(client or {}).get(k) for k in ("city", "region", "country")]
+    return ", ".join(dict.fromkeys(str(p) for p in parts if p)) or None
 
 
 _BROWSERS = (("Edg/", "Edge"), ("OPR/", "Opera"), ("Firefox/", "Firefox"), ("Chrome/", "Chrome"), ("Safari/", "Safari"))
@@ -268,6 +275,12 @@ def overview(events: list[RelayEvent], *, range_key: str, now: datetime) -> dict
     ips = Counter((r["client"] or {}).get("ip") for r in started if (r["client"] or {}).get("ip"))
     origins = Counter((r["client"] or {}).get("origin") for r in started if (r["client"] or {}).get("origin"))
     devices = Counter(r["device"] for r in started if r["device"])
+    countries = Counter((r["client"] or {}).get("country") for r in started if (r["client"] or {}).get("country"))
+    regions = Counter(
+        describe_location({k: (r["client"] or {}).get(k) for k in ("region", "country")})
+        for r in started
+        if (r["client"] or {}).get("region")
+    )
     agents = Counter(r["agent_id"] or "unknown" for r in started)
     auth = Counter((r["client"] or {}).get("auth") or "unknown" for r in started)
     user_tokens: dict[str, int] = defaultdict(int)
@@ -316,6 +329,8 @@ def overview(events: list[RelayEvent], *, range_key: str, now: datetime) -> dict
                 {"name": name, **t} for name, t in sorted(tools.items(), key=lambda kv: -kv[1]["calls"])[:_TOP]
             ],
             "ui_actions": _top(ui_actions),
+            "countries": _top(countries),
+            "regions": _top(regions),
             "origins": _top(origins),
             "devices": _top(devices),
             "auth": _top(auth),
@@ -408,7 +423,8 @@ def data_flow(events: list[RelayEvent]) -> list[dict[str, Any]]:
         payload, kind, meta = event.payload, event.type, event.metadata
         if kind == EventType.SESSION_STARTED:
             client = payload.get("client") or {}
-            where = " · ".join(str(client[k]) for k in ("ip", "origin", "auth") if client.get(k))
+            seen = (client.get("ip"), describe_location(client), client.get("origin"), client.get("auth"))
+            where = " · ".join(str(v) for v in seen if v)
             user = payload.get("end_user") or {}
             add(event, "session", "Session started", detail=" · ".join(x for x in (f"user {user['id']}" if user.get("id") else "", where) if x))
         elif kind == EventType.TRANSCRIPT_FINAL:
