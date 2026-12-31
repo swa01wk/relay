@@ -97,6 +97,8 @@ class PipecatSmallWebRtcTransport(RealtimeTransport):
     stt_factory: Callable[[], Any] | None = None
     # session_id -> the session agent's speech key terms (wired to SessionManager.speech_keyterms_for).
     stt_keyterms_resolver: Callable[[str], Sequence[str]] | None = None
+    # session_id -> the speech language the session was started with, or None (gateway default).
+    stt_language_resolver: Callable[[str], str | None] | None = None
     agent_output_sample_rate: int = 24000
     _handler: SmallWebRTCRequestHandler = field(init=False, repr=False)
     _sessions: dict[str, _ActiveSession] = field(default_factory=dict, repr=False)
@@ -240,6 +242,15 @@ class PipecatSmallWebRtcTransport(RealtimeTransport):
         except Exception:
             logger.debug("handler close failed", exc_info=True)
 
+    def _language_for(self, session_id: str) -> str | None:
+        if self.stt_language_resolver is None:
+            return None
+        try:
+            return self.stt_language_resolver(session_id)
+        except Exception:
+            logger.exception("speech language lookup failed session_id=%s", session_id)
+            return None
+
     def _keyterms_for(self, session_id: str) -> Sequence[str]:
         if self.stt_keyterms_resolver is None:
             return ()
@@ -281,7 +292,7 @@ class PipecatSmallWebRtcTransport(RealtimeTransport):
                 self.turn_detector_factory() if self.turn_detector_factory else build_turn_detector()
             )
             stt = self.stt_factory() if self.stt_factory else build_stt_service(
-                keyterms=self._keyterms_for(session_id)
+                keyterms=self._keyterms_for(session_id), language=self._language_for(session_id)
             )
             if stt is None:
                 logger.warning(

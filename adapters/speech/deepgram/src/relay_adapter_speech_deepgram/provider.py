@@ -32,9 +32,11 @@ def _resolve_listen_v1_model() -> str:
     return model
 
 
-def stt_language() -> str:
+def stt_language(session_language: str | None = None) -> str:
     """``DEEPGRAM_STT_LANGUAGE``: e.g. ``en``, ``en-US``, ``en-IN`` (Indian English) or ``multi``
     (code-switching, e.g. Hindi + English). Default ``en``."""
+    if session_language:
+        return session_language
     return os.environ.get("DEEPGRAM_STT_LANGUAGE", "").strip() or "en"
 
 
@@ -59,7 +61,7 @@ def stt_keyterms(agent_keyterms: Iterable[str] = ()) -> list[str]:
     return clean_keyterms([*agent_keyterms, *gateway])
 
 
-def stt_settings(*, keyterms: Iterable[str] = ()) -> DeepgramSTTService.Settings:
+def stt_settings(*, keyterms: Iterable[str] = (), language: str | None = None) -> DeepgramSTTService.Settings:
     model = _resolve_listen_v1_model()
     terms = stt_keyterms(keyterms)
     extra: dict[str, Any] = {}
@@ -70,7 +72,7 @@ def stt_settings(*, keyterms: Iterable[str] = ()) -> DeepgramSTTService.Settings
             logger.warning("speech key terms need a nova-3 model; ignored for DEEPGRAM_STT_MODEL=%r", model)
     return DeepgramSTTService.Settings(
         model=model,
-        language=stt_language(),
+        language=stt_language(language),
         interim_results=True,
         punctuate=True,
         smart_format=True,
@@ -79,12 +81,14 @@ def stt_settings(*, keyterms: Iterable[str] = ()) -> DeepgramSTTService.Settings
     )
 
 
-def build_pipecat_stt_service(*, keyterms: Iterable[str] = ()) -> DeepgramSTTService | None:
+def build_pipecat_stt_service(
+    *, keyterms: Iterable[str] = (), language: str | None = None
+) -> DeepgramSTTService | None:
     """Live speech recognition for one voice session; ``keyterms`` are the session agent's."""
     api_key = os.environ.get("DEEPGRAM_API_KEY", "").strip()
     if not api_key:
         return None
-    return DeepgramSTTService(api_key=api_key, settings=stt_settings(keyterms=keyterms))
+    return DeepgramSTTService(api_key=api_key, settings=stt_settings(keyterms=keyterms, language=language))
 
 
 class DeepgramSpeechToTextProvider(SpeechToTextProvider):

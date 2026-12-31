@@ -25,10 +25,12 @@ def stt_model() -> str:
     return os.environ.get("ASSEMBLYAI_STT_MODEL", "").strip() or DEFAULT_MODEL
 
 
-def stt_language() -> Language:
+def stt_language(session_language: str | None = None) -> Language:
     """``ASSEMBLYAI_STT_LANGUAGE`` (e.g. ``en``, ``hi``); falls back to the base language of
     ``DEEPGRAM_STT_LANGUAGE`` (``en-IN`` → ``en``). Unknown codes use English."""
-    lang = os.environ.get("ASSEMBLYAI_STT_LANGUAGE", "").strip()
+    lang = (session_language or "").strip() or os.environ.get("ASSEMBLYAI_STT_LANGUAGE", "").strip()
+    if lang.lower() == "multi":
+        lang = ""
     if not lang:
         lang = os.environ.get("DEEPGRAM_STT_LANGUAGE", "").strip()
         if lang.lower() == "multi":
@@ -58,22 +60,24 @@ def stt_keyterms(agent_keyterms: Iterable[str] = ()) -> list[str]:
     return out
 
 
-def stt_settings(*, keyterms: Iterable[str] = ()) -> AssemblyAISTTService.Settings:
+def stt_settings(*, keyterms: Iterable[str] = (), language: str | None = None) -> AssemblyAISTTService.Settings:
     terms = stt_keyterms(keyterms)
     return AssemblyAISTTService.Settings(
         model=stt_model(),
-        language=stt_language(),
+        language=stt_language(language),
         keyterms_prompt=terms or None,
     )
 
 
-def build_pipecat_stt_service(*, keyterms: Iterable[str] = ()) -> AssemblyAISTTService | None:
+def build_pipecat_stt_service(
+    *, keyterms: Iterable[str] = (), language: str | None = None
+) -> AssemblyAISTTService | None:
     """Live speech recognition for one voice session; ``None`` without ``ASSEMBLYAI_API_KEY``."""
     api_key = os.environ.get("ASSEMBLYAI_API_KEY", "").strip()
     if not api_key:
         return None
     return AssemblyAISTTService(
         api_key=api_key,
-        settings=stt_settings(keyterms=keyterms),
+        settings=stt_settings(keyterms=keyterms, language=language),
         vad_force_turn_endpoint=True,
     )

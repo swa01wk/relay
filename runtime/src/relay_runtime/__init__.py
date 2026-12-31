@@ -1,4 +1,5 @@
 from relay_runtime.action_router import ActionRouter
+from relay_runtime.agent_plugins import AGENT_PLUGIN_GROUP, AgentPlugin, AgentPluginContext
 from relay_runtime.agent_runtime import AgentRuntime
 from relay_runtime.context_manager import ContextManager
 from relay_runtime.event_gateway import InMemoryEventGateway
@@ -51,6 +52,9 @@ __all__ = [
     "present_ui_tool",
     "sanitize_present_ui_arguments",
     "ActionRouter",
+    "AGENT_PLUGIN_GROUP",
+    "AgentPlugin",
+    "AgentPluginContext",
     "AgentRuntime",
     "ContextManager",
     "InterruptionManager",

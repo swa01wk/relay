@@ -44,3 +44,10 @@ def test_no_key_means_no_service(monkeypatch):
     assert build_pipecat_stt_service() is None
     monkeypatch.setenv("CARTESIA_API_KEY", "sk_test")
     assert build_pipecat_stt_service() is not None
+
+
+def test_a_session_language_wins_and_keeps_the_base_code(monkeypatch):
+    _clear(monkeypatch)
+    monkeypatch.setenv("CARTESIA_STT_LANGUAGE", "en")
+    assert stt_settings(language="ar-SA").language == "ar"
+    assert stt_settings().language == "en"

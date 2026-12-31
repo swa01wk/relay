@@ -26,8 +26,10 @@ def stt_api_key_env() -> str:
     return _API_KEY_ENV[stt_provider()]
 
 
-def build_stt_service(*, keyterms: Iterable[str] = ()) -> Any | None:
-    """Pipecat STT service for one voice session, or ``None`` when the provider's key is missing."""
+def build_stt_service(*, keyterms: Iterable[str] = (), language: str | None = None) -> Any | None:
+    """Pipecat STT service for one voice session, or ``None`` when the provider's key is missing.
+
+    ``language`` is the session's own speech language (``None``: the provider's gateway setting)."""
     provider = stt_provider()
     if provider == "cartesia":
         from relay_adapter_speech_cartesia import build_pipecat_stt_service
@@ -35,4 +37,4 @@ def build_stt_service(*, keyterms: Iterable[str] = ()) -> Any | None:
         from relay_adapter_speech_assemblyai import build_pipecat_stt_service
     else:
         from relay_adapter_speech_deepgram import build_pipecat_stt_service
-    return build_pipecat_stt_service(keyterms=keyterms)
+    return build_pipecat_stt_service(keyterms=keyterms, language=language)
